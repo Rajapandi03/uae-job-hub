@@ -2738,9 +2738,9 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                           )
                         })()}
 
-                        {job.tags && job.tags.length > 0 && !resumeData && (
+                        {( (job.tags && job.tags.length > 0 && !resumeData) || (job.type && job.type !== 'Onsite') || job.isUaenOnly || job.isDirectAts ) && (
                           <div className="job-tags">
-                            {job.tags.map((tag, i) => (
+                            {!resumeData && job.tags && job.tags.map((tag, i) => (
                               <span className="tag" key={i}>{tag}</span>
                             ))}
                             {job.type && job.type !== 'Onsite' && (
@@ -2761,8 +2761,8 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                           </div>
                         )}
 
-                        <div className="job-card-footer">
-                          <div className="job-social-actions" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <div className="job-card-footer" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+                          <div className="job-social-actions" style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
                             <button
                               className={`icon-btn ${savedJobIds.includes(job.id) ? 'saved' : ''}`}
                               title={savedJobIds.includes(job.id) ? "Unsave Job" : "Save Job"}
