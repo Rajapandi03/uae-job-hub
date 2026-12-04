@@ -282,6 +282,21 @@ function isValidJob(job) {
 // ---------------------------------------------------------------------------
 // Map DB job to card-friendly format
 // ---------------------------------------------------------------------------
+// Safe URL sanitizer: only allow http:// or https:// links to prevent javascript:/data: XSS
+function safeExternalUrl(raw) {
+  const s = String(raw || '').trim()
+  if (!s) return '#'
+  try {
+    const parsed = new URL(s)
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return '#'
+}
+
 function mapDbJob(job) {
   const comp = (job.company && job.company !== 'None' && job.company !== 'nan') ? String(job.company).trim() : 'Hiring Company'
   const title = (job.title && job.title !== 'None' && job.title !== 'nan') ? String(job.title).trim() : 'AI / Tech Specialist'
@@ -317,7 +332,7 @@ function mapDbJob(job) {
     sector,
     tag: roleTag,
     tags: [roleTag],
-    applyUrl: job.apply_url || job.url,
+    applyUrl: safeExternalUrl(job.apply_url || job.url),
     source: job.source,
     posted_at: job.posted_at,
     first_seen: job.first_seen,
@@ -947,6 +962,11 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
   async function handlePostJobSubmit(e) {
     e.preventDefault()
     if (!postJobData.title || !postJobData.company || !postJobData.applyUrl) return
+    const safeUrl = safeExternalUrl(postJobData.applyUrl)
+    if (safeUrl === '#') {
+      setPostJobError('Please enter a valid http:// or https:// application URL.')
+      return
+    }
 
     setPostingJob(true)
     try {
@@ -1011,6 +1031,29 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [timeFilter, setTimeFilter] = useState('all')
   const [levelFilter, setLevelFilter] = useState('all')
+  const [showSavedOnly, setShowSavedOnly] = useState(false)
+
+  const hasActiveFilters = Boolean(
+    searchTerm.trim() ||
+    locationFilter !== 'All Emirates' ||
+    sourceFilter !== 'all' ||
+    sectorFilter !== 'all' ||
+    categoryFilter !== 'all' ||
+    timeFilter !== 'all' ||
+    levelFilter !== 'all' ||
+    showSavedOnly
+  )
+
+  const resetAllFilters = () => {
+    setSearchTerm('')
+    setLocationFilter('All Emirates')
+    setSourceFilter('all')
+    setSectorFilter('all')
+    setCategoryFilter('all')
+    setTimeFilter('all')
+    setLevelFilter('all')
+    setShowSavedOnly(false)
+  }
 
   // Event Filter state
   const [eventSearchTerm, setEventSearchTerm] = useState('')
@@ -1385,6 +1428,10 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
       })
     }
 
+    if (showSavedOnly) {
+      result = result.filter(j => savedJobIds.includes(j.id))
+    }
+
     // Filter weak matches (<40) if resume is active and switch is off
     if (resumeData && !showWeakerMatches) {
       result = result.filter(j => {
@@ -1420,12 +1467,12 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
     })
 
     return result
-  }, [allJobs, searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter, resumeData, jobScores, sortOption, showWeakerMatches])
+  }, [allJobs, searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter, showSavedOnly, savedJobIds, resumeData, jobScores, sortOption, showWeakerMatches])
 
   useEffect(() => {
     setVisibleJobsCount(10)
     setShowAllJobs(false)
-  }, [searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter])
+  }, [searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter, showSavedOnly])
 
   const availableSources = useMemo(() => {
     const defaultSources = ['linkedin', 'indeed', 'bayt', 'naukrigulf', 'gulftalent']
@@ -2297,8 +2344,28 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                 </select>
               </div>
 
-              {/* Sort Controls & Weaker Matches Switch */}
+              {/* Sort Controls, Saved Jobs & Weaker Matches Switch */}
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowSavedOnly(prev => !prev)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                    padding: '0.38rem 0.8rem',
+                    borderRadius: '8px',
+                    fontSize: '0.78rem',
+                    fontWeight: '700',
+                    border: showSavedOnly ? '1px solid #ef4444' : '1px solid var(--border, #e2e8f0)',
+                    background: showSavedOnly ? '#fef2f2' : '#ffffff',
+                    color: showSavedOnly ? '#dc2626' : 'var(--text-main, #334155)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Heart size={14} fill={showSavedOnly ? '#ef4444' : 'none'} color={showSavedOnly ? '#ef4444' : 'currentColor'} />
+                  <span>Saved ({savedJobIds.length})</span>
+                </button>
                 {resumeData && (
                   <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: 'var(--text-muted)', cursor: 'pointer' }}>
                     <input
@@ -2376,6 +2443,34 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
               </div>
             </div>
 
+            {/* Results Summary & Clear Filters Bar */}
+            {!loading && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', margin: '0 auto 0.75rem auto', fontSize: '0.84rem', color: '#475569' }}>
+                <span>
+                  Showing <strong>{filteredJobs.length}</strong> {filteredJobs.length === 1 ? 'UAE job' : 'UAE jobs'}
+                  {showSavedOnly ? ' (Saved)' : ''}
+                </span>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    style={{
+                      background: 'transparent',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '6px',
+                      padding: '0.25rem 0.65rem',
+                      fontSize: '0.78rem',
+                      fontWeight: '600',
+                      color: '#4f46e5',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Clear All Filters
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Scrollable Jobs Container */}
             <div className={`jobs-scroll-wrapper ${showAllJobs ? 'expanded' : ''}`}>
               {showAllJobs && (
@@ -2413,8 +2508,18 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                 {!loading && filteredJobs.length === 0 && (
                   <div className="empty-state">
                     <Search size={48} />
-                    <h3>No jobs found</h3>
-                    <p>Try adjusting your search or filters.</p>
+                    <h3>{showSavedOnly ? 'No saved jobs yet' : 'No jobs found'}</h3>
+                    <p>{showSavedOnly ? 'Click the heart icon on any job card to save it for later.' : 'Try adjusting your search or filters.'}</p>
+                    {hasActiveFilters && (
+                      <button
+                        type="button"
+                        onClick={resetAllFilters}
+                        className="btn-primary"
+                        style={{ marginTop: '0.75rem', padding: '0.5rem 1.2rem', fontSize: '0.85rem' }}
+                      >
+                        Reset All Filters
+                      </button>
+                    )}
                   </div>
                 )}
 

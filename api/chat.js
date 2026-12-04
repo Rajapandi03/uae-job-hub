@@ -8,12 +8,25 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' })
   }
 
-  const { messages, model, temperature, max_tokens } = req.body
+  const { messages, model, temperature, max_tokens } = req.body || {}
 
-  // Validate input
-  if (!messages || !Array.isArray(messages)) {
-    return res.status(400).json({ error: 'Invalid request: messages array required' })
+  // Validate input & enforce safe bounds
+  if (!messages || !Array.isArray(messages) || messages.length === 0 || messages.length > 30) {
+    return res.status(400).json({ error: 'Invalid request: messages array (1-30 items) required' })
   }
+
+  const ALLOWED_MODELS = new Set([
+    'llama-3.3-70b-versatile',
+    'llama-3.1-8b-instant',
+    'mixtral-8x7b-32768',
+  ])
+  const safeModel = ALLOWED_MODELS.has(model) ? model : 'llama-3.3-70b-versatile'
+  const safeMaxTokens = Math.min(Math.max(Number(max_tokens) || 400, 1), 800)
+  const safeTemperature = Math.min(Math.max(Number(temperature ?? 0.7), 0), 1.5)
+  const safeMessages = messages.map(m => ({
+    role: ['system', 'user', 'assistant'].includes(m?.role) ? m.role : 'user',
+    content: String(m?.content || '').slice(0, 4000),
+  }))
 
   // Try server-side key first, then fall back to user-provided key from request header
   const serverKey = process.env.GROQ_API_KEY
@@ -34,10 +47,10 @@ export default async function handler(req, res) {
         'Authorization': `Bearer ${apiKey}`
       },
       body: JSON.stringify({
-        model: model || 'llama-3.3-70b-versatile',
-        messages,
-        temperature: temperature ?? 0.7,
-        max_tokens: max_tokens || 400
+        model: safeModel,
+        messages: safeMessages,
+        temperature: safeTemperature,
+        max_tokens: safeMaxTokens
       })
     })
 
