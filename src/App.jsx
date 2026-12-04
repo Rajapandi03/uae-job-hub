@@ -173,12 +173,49 @@ const NON_IT_BLOCKLIST_REGEX = /\b(traffic|transport|transportation|transit|mode
 // Mandatory Tech & AI keywords — any job MUST contain at least one of these to be displayed
 const MANDATORY_TECH_KEYWORDS_REGEX = /\b(ai|ml|data|software|developer|full stack|fullstack|frontend|backend|cloud|devops|cyber|security|code|coding|programmer|react|node|vue|angular|python|java|c\+\+|\.net|golang|rust|php|ios|android|mobile|flutter|qa|sdet|test|tester|automation|scrum|tech|technology|it|network|infrastructure|database|dba|bi|analytics|machine learning|deep learning|nlp|computer vision|genai|generative ai|llm|system|systems|solution|solutions|platform|architect|ui|ux|product manager|product owner|business analyst|scrum master|embedded|firmware|sap|oracle|salesforce|workday|tableau|power bi|snowflake|spark|hadoop|kubernetes|docker|aws|azure|gcp)\b/i
 
+// Strict UAE geo-validation regexes (shared by isValidJob and filteredJobs)
+const NON_UAE_URL_REGEX = /(?:\/(?:pakistan|india|bangladesh|philippines|egypt|jordan|saudi-arabia|saudi|qatar|oman|kuwait|bahrain|uk|united-kingdom|morocco|usa|us|united-states|canada|netherlands|turkiye|turkey|sweden|vietnam|poland|argentina|lebanon|japan|greece|belgium|romania|brazil|spain|australia|tunisia|germany|france|italy|singapore|ireland|mexico|nigeria|kenya|south-africa|algeria|israel)\/|new-york-city|united-states-of-america|united-kingdom)/i
+const NON_UAE_LOC_REGEX = /\b(pakistan|india|bangladesh|philippines|egypt|jordan|lebanon|saudi arabia|saudi|riyadh|jeddah|dammam|qatar|doha|oman|muscat|kuwait|bahrain|manama|morocco|casablanca|rabat|tunisia|algeria|uk|united kingdom|london|manchester|united states|usa|new york|california|texas|canada|toronto|vancouver|netherlands|amsterdam|turkey|turkiye|istanbul|ankara|sweden|stockholm|vietnam|poland|warsaw|argentina|japan|tokyo|greece|belgium|romania|brazil|spain|madrid|australia|sydney|germany|berlin|france|paris|israel|tel aviv|hyderabad|bengaluru|bangalore|mumbai|delhi|karachi|lahore|islamabad|chennai|pune|gurgaon|noida|manila|bicol)\b/i
+const UAE_EXPLICIT_REGEX = /\b(uae|united arab emirates|dubai|abu dhabi|sharjah|ajman|ras al khaimah|fujairah|umm al quwain|al ain)\b/i
+
+const CATEGORY_PATTERNS = {
+  software: /\b(software|developer|full[- ]?stack|fullstack|frontend|front[- ]?end|backend|back[- ]?end|web developer|react|node|vue|angular|typescript|javascript|python|java|\.net|golang|rust|php|ruby|mobile|ios|android|flutter|api|microservices|coder|programmer)\b/i,
+  ai: /\b(ai|artificial intelligence|machine learning|ml engineer|deep learning|genai|generative ai|llm|nlp|computer vision|prompt|rag|mlops|llmops|agentic|data scientist)\b/i,
+  cloud: /\b(cloud|devops|site reliability|sre|platform engineer|infrastructure|kubernetes|docker|terraform|aws|azure|gcp|linux)\b/i,
+  data: /\b(data scientist|data engineer|data analyst|analytics engineer|bi developer|business intelligence|power bi|tableau|snowflake|spark|data architect|database|dba|etl|sql)\b/i,
+  security: /\b(cyber|cybersecurity|security engineer|security analyst|information security|infosec|soc analyst|penetration tester|ethical hacker|iam)\b/i,
+  qa: /\b(qa|quality assurance|sdet|software tester|test engineer|test automation|automation engineer|selenium|cypress|playwright|testing)\b/i,
+  support: /\b(it support|helpdesk|help desk|desktop support|service desk|technical support|system support|system administrator|sysadmin|systems engineer|network engineer|it specialist|active directory)\b/i,
+  product: /\b(product manager|product owner|business analyst|systems analyst|technical product manager|technical business analyst|scrum master|agile)\b/i,
+  leadership: /\b(tech lead|solutions architect|enterprise architect|technical architect|engineering manager|it manager|cto|cio|head of it|principal engineer|director)\b/i,
+}
+
+const CATEGORY_VIEW_TABS = [
+  { id: 'all', label: 'All UAE IT & AI' },
+  { id: 'software', label: 'Software & Full-Stack' },
+  { id: 'ai', label: 'AI & ML' },
+  { id: 'cloud', label: 'Cloud & DevOps' },
+  { id: 'data', label: 'Data & Analytics' },
+  { id: 'security', label: 'Cybersecurity' },
+  { id: 'qa', label: 'QA & Testing' },
+  { id: 'support', label: 'IT Support & Systems' },
+  { id: 'product', label: 'Product & BA' },
+  { id: 'leadership', label: 'IT Leadership' },
+]
+
 function isValidJob(job) {
   if (!job || !job.title) return false
   const title = String(job.title).toLowerCase().trim()
   const comp = String(job.company || '').toLowerCase().trim()
+  const loc = String(job.location || '').toLowerCase().trim()
   const url = String(job.apply_url || job.url || job.applyUrl || '').toLowerCase().trim()
   const source = String(job.source || '').toLowerCase().trim()
+
+  // Strict UAE Geo Check: reject foreign Bayt URLs, foreign URL slugs, and foreign locations/titles
+  if (url.includes('bayt.com') && !url.includes('/uae/')) return false
+  if (NON_UAE_URL_REGEX.test(url)) return false
+  if (NON_UAE_LOC_REGEX.test(loc) && !UAE_EXPLICIT_REGEX.test(loc)) return false
+  if (NON_UAE_LOC_REGEX.test(title) && !UAE_EXPLICIT_REGEX.test(title)) return false
 
   // Strict Source Domain Check: Naukrigulf & GulfTalent links MUST belong to their official domains
   if (source === 'naukrigulf' && url && !url.includes('naukrigulf.com')) return false
@@ -853,6 +890,9 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
   const [showPostJobModal, setShowPostJobModal] = useState(false)
   const [postingJob, setPostingJob] = useState(false)
   const [postJobSuccess, setPostJobSuccess] = useState(false)
+  const [postJobError, setPostJobError] = useState('')
+  const [newsletterEmail, setNewsletterEmail] = useState('')
+  const [newsletterStatus, setNewsletterStatus] = useState('')
   const [postJobData, setPostJobData] = useState({
     title: '',
     company: '',
@@ -893,9 +933,15 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
         active: true
       }
 
+      setPostJobError('')
       if (supabase) {
         const { error } = await supabase.from('jobs').insert([newJobDb])
-        if (error) console.warn('Supabase job insert warning:', error.message)
+        if (error) {
+          console.warn('Supabase job insert error:', error.message)
+          setPostJobError('Please sign in with a recruiter account to publish jobs permanently to the database.')
+          setPostingJob(false)
+          return
+        }
       }
 
       // Add to local state immediately so user sees it right away
@@ -1165,19 +1211,45 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
     return list.slice(0, 3)
   }, [resumeData, jobScores, allJobs])
 
+  // Compute live counts per IT/Tech/AI category (after UAE geo-validation)
+  const categoryCounts = useMemo(() => {
+    const counts = { all: 0 }
+    for (const tab of CATEGORY_VIEW_TABS) {
+      if (tab.id !== 'all') counts[tab.id] = 0
+    }
+    for (const j of allJobs) {
+      const u = (j.applyUrl || j.url || '').toLowerCase()
+      const loc = (j.location || '').toLowerCase()
+      const title = (j.title || '').toLowerCase()
+      if (u.includes('bayt.com') && !u.includes('/uae/')) continue
+      if (NON_UAE_URL_REGEX.test(u)) continue
+      if (NON_UAE_LOC_REGEX.test(loc) && !UAE_EXPLICIT_REGEX.test(loc)) continue
+      if (NON_UAE_LOC_REGEX.test(title) && !UAE_EXPLICIT_REGEX.test(title)) continue
+      if (NON_IT_BLOCKLIST_REGEX.test(title)) continue
+
+      counts.all += 1
+      for (const [catKey, pattern] of Object.entries(CATEGORY_PATTERNS)) {
+        if (pattern.test(j.title || '')) {
+          counts[catKey] = (counts[catKey] || 0) + 1
+        }
+      }
+    }
+    return counts
+  }, [allJobs])
+
   // Apply job filters and sorting
   const filteredJobs = useMemo(() => {
     let result = allJobs
 
-    // Strict UAE safety filter (reject non-UAE URLs/locations like India/Pakistan)
-    const NON_UAE_URL_REGEX = /\/(pakistan|india|bangladesh|philippines|egypt|jordan|saudi|qatar|oman|kuwait|bahrain)\//i
-    const NON_UAE_LOC_REGEX = /\b(pakistan|india|bangladesh|philippines|egypt|jordan|lebanon|saudi|qatar|oman|kuwait|bahrain|hyderabad|bengaluru|mumbai|delhi|karachi|lahore|islamabad|chennai|pune|gurgaon|noida)\b/i
-
+    // Strict UAE safety filter (reject non-UAE URLs/locations/titles)
     result = result.filter(j => {
       const u = (j.applyUrl || j.url || '').toLowerCase()
       const loc = (j.location || '').toLowerCase()
       const title = (j.title || '').toLowerCase()
-      if (NON_UAE_URL_REGEX.test(u) || NON_UAE_LOC_REGEX.test(loc)) return false
+      if (u.includes('bayt.com') && !u.includes('/uae/')) return false
+      if (NON_UAE_URL_REGEX.test(u)) return false
+      if (NON_UAE_LOC_REGEX.test(loc) && !UAE_EXPLICIT_REGEX.test(loc)) return false
+      if (NON_UAE_LOC_REGEX.test(title) && !UAE_EXPLICIT_REGEX.test(title)) return false
       if (NON_IT_BLOCKLIST_REGEX.test(title)) return false
       return true
     })
@@ -1207,17 +1279,6 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
     }
 
     if (categoryFilter !== 'all') {
-      const CATEGORY_PATTERNS = {
-        ai: /\b(ai|artificial intelligence|machine learning|deep learning|genai|generative ai|llm|nlp|computer vision|prompt|rag|mlops|data scientist)\b/i,
-        software: /\b(software engineer|software developer|full stack|fullstack|frontend|backend|web developer|react|node|python|java|\.net|golang|c\+\+|mobile|ios|android|developer|coder|programmer)\b/i,
-        data: /\b(data scientist|data engineer|data analyst|bi developer|business intelligence|data architect|database|data)\b/i,
-        cloud: /\b(cloud|devops|site reliability|sre|system administrator|network engineer|infrastructure|aws|azure)\b/i,
-        security: /\b(cyber|security|information security|soc analyst|penetration tester|ethical hacker)\b/i,
-        qa: /\b(qa|quality assurance|software tester|automation engineer|testing)\b/i,
-        product: /\b(product manager|product owner|business analyst|systems analyst|technical product manager|technical business analyst|scrum master|agile coach)\b/i,
-        leadership: /\b(scrum master|agile|project manager|product manager|product owner|business analyst|tech lead|solutions architect|it manager|cto|head of it)\b/i,
-        support: /\b(it support|helpdesk|desktop support|service desk|technical support|system support)\b/i,
-      }
       const pattern = CATEGORY_PATTERNS[categoryFilter]
       if (pattern) {
         result = result.filter(j => pattern.test(j.title || ''))
@@ -1781,7 +1842,7 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
           <section className="hero">
             <div className="hero-content">
               <h1>Hini – Your <span className="highlight">UAE Job Hub</span> for AI & Tech Careers</h1>
-              <p>{loading ? 'Discover' : `${totalJobs}+`} live AI, Data & Tech roles from LinkedIn, Indeed, Bayt, Naukrigulf & GulfTalent — all in one place. Updated every hour, apply in one click.</p>
+              <p>{loading ? 'Discover' : `${totalJobs}+`} live UAE IT, Software, Cloud, Data & AI roles from LinkedIn, Indeed, Bayt, Naukrigulf & GulfTalent — all in one place. Updated regularly, apply in one click.</p>
 
               <div className="hero-stats">
                 <div className="stat">
@@ -1861,7 +1922,7 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                       </span>
                     </div>
                     <p className="resume-matcher-desc">
-                      Upload CV to score & rank all 900+ live UAE AI & Tech roles by your skill match.
+                      Upload CV to score & rank all {loading ? '' : `${totalJobs}+ `}live UAE IT & AI roles by your skill match.
                     </p>
                   </div>
                 </div>
@@ -2012,8 +2073,49 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
           {/* ===== LATEST JOBS ===== */}
           <section className="section-jobs" id="jobs-section">
             <div className="section-title">
-              <h2>Latest AI Opportunities</h2>
-              <p>Discover roles that match your expertise and aspirations</p>
+              <h2>All UAE IT, Software & AI Opportunities</h2>
+              <p>Discover live IT, Software, Cloud, Cybersecurity, Data & AI roles across the Emirates</p>
+            </div>
+
+            {/* Interactive IT & Tech Category View Tabs */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'center', margin: '0 auto 1.25rem auto', maxWidth: '1050px' }}>
+              {CATEGORY_VIEW_TABS.map(tab => {
+                const isActive = categoryFilter === tab.id
+                const count = categoryCounts[tab.id] ?? 0
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setCategoryFilter(tab.id)}
+                    style={{
+                      padding: '0.42rem 0.85rem',
+                      borderRadius: '9999px',
+                      fontSize: '0.8rem',
+                      fontWeight: isActive ? '700' : '600',
+                      border: isActive ? '1px solid #4f46e5' : '1px solid var(--border, #e2e8f0)',
+                      background: isActive ? '#4f46e5' : '#ffffff',
+                      color: isActive ? '#ffffff' : 'var(--text-main, #334155)',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      transition: 'all 0.15s ease',
+                    }}
+                  >
+                    <span>{tab.label}</span>
+                    <span style={{
+                      fontSize: '0.72rem',
+                      padding: '0.05rem 0.4rem',
+                      borderRadius: '9999px',
+                      background: isActive ? 'rgba(255,255,255,0.22)' : '#f1f5f9',
+                      color: isActive ? '#ffffff' : '#64748b',
+                      fontWeight: '700'
+                    }}>
+                      {count}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
 
             {/* Global Search Bar */}
@@ -2111,7 +2213,7 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                       color: sortOption === 'priority' ? '#ffffff' : 'var(--text-muted)'
                     }}
                   >
-                    AI & Software
+                    IT & AI Focus
                   </button>
                   <button
                     onClick={() => setSortOption('best')}
@@ -2666,7 +2768,7 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
           {/* ===== EMPLOYER CTA ===== */}
           <section className="section-employer-cta">
             <h2>Build your AI & Tech dream team, right here in the UAE</h2>
-            <p>Join 65+ companies already hiring through Hini – UAE Job Hub. We connect you with pre-vetted AI & Tech professionals who are ready to make an impact.</p>
+            <p>Join {loading ? '300+' : `${totalCompanies}+`} companies already hiring through Hini – UAE Job Hub. We connect you with pre-vetted AI & Tech professionals who are ready to make an impact.</p>
             <div className="cta-buttons">
               <button className="btn-cta-primary" onClick={() => setShowPostJobModal(true)}>Post Your First Job</button>
               <button className="btn-cta-outline" onClick={() => setShowPostJobModal(true)}>Recruiter Portal</button>
@@ -2705,37 +2807,64 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
           </div>
           <div className="footer-col">
             <h4>For Candidates</h4>
-            <a href="#" onClick={(e) => { e.preventDefault(); setCurrentView('jobs') }}>Browse Jobs</a>
-            <a href="#" onClick={(e) => { e.preventDefault(); setCurrentView('events') }}>Find Events</a>
-            <a href="#">Application Tracker</a>
+            <a href="#jobs-section" onClick={(e) => { e.preventDefault(); setCurrentView('jobs'); setTimeout(() => document.getElementById('jobs-section')?.scrollIntoView({ behavior: 'smooth' }), 50) }}>Browse Jobs</a>
+            <a href="/events" onClick={(e) => { e.preventDefault(); navigateTo('events') }}>Find Events</a>
+            <a href="/certificates" onClick={(e) => { e.preventDefault(); navigateTo('certificates') }}>Career Resources</a>
           </div>
           <div className="footer-col">
             <h4>For Employers</h4>
-            <a href="#" onClick={(e) => { e.preventDefault(); setShowPostJobModal(true) }}>Post Jobs</a>
-            <a href="#" onClick={(e) => { e.preventDefault(); setShowPostJobModal(true) }}>Company Profiles</a>
+            <a href="#post-job" onClick={(e) => { e.preventDefault(); setPostJobError(''); setShowPostJobModal(true) }}>Post Jobs</a>
+            <a href="#companies-section" onClick={(e) => { e.preventDefault(); setCurrentView('jobs'); setTimeout(() => document.getElementById('companies-section')?.scrollIntoView({ behavior: 'smooth' }), 50) }}>Company Profiles</a>
           </div>
           <div className="footer-col">
             <h4>Support</h4>
-            <a href="#">Contact Us</a>
-            <a href="#">Privacy Policy</a>
+            <a href="https://www.linkedin.com/in/rajapandi6/" target="_blank" rel="noopener noreferrer">Contact Us</a>
+            <a href="https://www.linkedin.com/in/rajapandi6/" target="_blank" rel="noopener noreferrer">Report an Issue</a>
           </div>
           <div className="footer-col footer-newsletter">
             <h4>The Sunday Brief</h4>
             <p>Your week in UAE AI & Tech — new roles, hiring trends, and key skills. Free, every Sunday.</p>
-            <div className="newsletter-form">
-              <input type="email" placeholder="Your email" />
-              <button><Send size={14} /></button>
-            </div>
+            <form
+              className="newsletter-form"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const email = newsletterEmail.trim()
+                if (!email || !email.includes('@')) {
+                  setNewsletterStatus('Please enter a valid email address.')
+                  return
+                }
+                try {
+                  const saved = JSON.parse(localStorage.getItem('hini_newsletter_emails') || '[]')
+                  if (!saved.includes(email)) saved.push(email)
+                  localStorage.setItem('hini_newsletter_emails', JSON.stringify(saved))
+                } catch { }
+                setNewsletterStatus('Subscribed! Watch your inbox on Sunday.')
+                setNewsletterEmail('')
+              }}
+            >
+              <input
+                type="email"
+                placeholder="Your email"
+                value={newsletterEmail}
+                onChange={(e) => { setNewsletterEmail(e.target.value); setNewsletterStatus('') }}
+              />
+              <button type="submit" aria-label="Subscribe to newsletter"><Send size={14} /></button>
+            </form>
+            {newsletterStatus && (
+              <p style={{ fontSize: '0.75rem', marginTop: '0.4rem', color: newsletterStatus.startsWith('Subscribed') ? '#16a34a' : '#dc2626', fontWeight: '600' }}>
+                {newsletterStatus}
+              </p>
+            )}
           </div>
         </div>
         <div className="footer-bottom">
           <p>&copy; 2026 Hini – UAE Job Hub. All rights reserved.</p>
           <div className="footer-links-bottom">
-            <a href="#">AI Jobs in Dubai</a>
-            <a href="#">ML Jobs Dubai</a>
-            <a href="#">Data Scientist UAE</a>
-            <a href="#">Remote AI Jobs</a>
-            <a href="#">AI Jobs Abu Dhabi</a>
+            <a href="#jobs-section" onClick={(e) => { e.preventDefault(); setCurrentView('jobs'); setCategoryFilter('ai'); setLocationFilter('Dubai'); setTimeout(() => document.getElementById('jobs-section')?.scrollIntoView({ behavior: 'smooth' }), 50) }}>AI Jobs in Dubai</a>
+            <a href="#jobs-section" onClick={(e) => { e.preventDefault(); setCurrentView('jobs'); setCategoryFilter('software'); setLocationFilter('Dubai'); setTimeout(() => document.getElementById('jobs-section')?.scrollIntoView({ behavior: 'smooth' }), 50) }}>Software Jobs Dubai</a>
+            <a href="#jobs-section" onClick={(e) => { e.preventDefault(); setCurrentView('jobs'); setCategoryFilter('data'); setLocationFilter('All Emirates'); setTimeout(() => document.getElementById('jobs-section')?.scrollIntoView({ behavior: 'smooth' }), 50) }}>Data Scientist UAE</a>
+            <a href="#jobs-section" onClick={(e) => { e.preventDefault(); setCurrentView('jobs'); setCategoryFilter('all'); setLocationFilter('Remote'); setTimeout(() => document.getElementById('jobs-section')?.scrollIntoView({ behavior: 'smooth' }), 50) }}>Remote Tech Jobs</a>
+            <a href="#jobs-section" onClick={(e) => { e.preventDefault(); setCurrentView('jobs'); setCategoryFilter('ai'); setLocationFilter('Abu Dhabi'); setTimeout(() => document.getElementById('jobs-section')?.scrollIntoView({ behavior: 'smooth' }), 50) }}>AI Jobs Abu Dhabi</a>
           </div>
         </div>
       </footer>
@@ -2762,6 +2891,11 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
             ) : (
               <form onSubmit={handlePostJobSubmit}>
                 <div className="modal-body">
+                  {postJobError && (
+                    <div style={{ marginBottom: '1rem', padding: '0.75rem 1rem', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', fontSize: '0.85rem', fontWeight: '600' }}>
+                      ⚠️ {postJobError}
+                    </div>
+                  )}
                   <div className="form-grid">
                     <div className="form-group">
                       <label className="form-label">Job Title *</label>

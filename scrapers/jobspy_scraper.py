@@ -73,6 +73,9 @@ def scrape_combo(search_term: str, location: str) -> list[dict]:
     jobs_out = []
     
     for site in SITES:
+        # Bayt ignores minor emirate queries and returns global listings; query it only on UAE/Dubai/Abu Dhabi
+        if site == "bayt" and location not in ("UAE", "Dubai", "Abu Dhabi"):
+            continue
         try:
             logger.info(f"  JobSpy [{site}]: '{search_term}' in '{location}'")
             df = scrape_jobs(
@@ -101,8 +104,14 @@ def scrape_combo(search_term: str, location: str) -> list[dict]:
                 # Build location string
                 city = str(row.get("city", "")).strip()
                 state = str(row.get("state", "")).strip()
+                country = str(row.get("country", "")).strip()
                 loc_parts = [p for p in [city, state] if p and p != "nan"]
                 loc = ", ".join(loc_parts) if loc_parts else location
+
+                # Reject if JobSpy explicitly reports a non-UAE country
+                if country and country.lower() not in ("nan", "none", "", "united arab emirates", "uae", "ae"):
+                    logger.info(f"    -> Rejecting non-UAE country ({country}): {title} @ {company}")
+                    continue
 
                 # Determine source from site column
                 row_site = str(row.get("site", "")).strip().lower()
@@ -156,7 +165,7 @@ def scrape_combo(search_term: str, location: str) -> list[dict]:
                 if not is_relevant_tech_job(title, desc or ""):
                     continue
 
-                if not is_strict_uae_job(loc, job_url, apply_url):
+                if not is_strict_uae_job(loc, job_url, apply_url, title):
                     logger.info(f"    -> Rejecting non-UAE job: {title} @ {company} [{loc}] [{job_url}]")
                     continue
 

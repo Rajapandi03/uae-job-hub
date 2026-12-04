@@ -2,9 +2,12 @@ import * as pdfjsLib from 'pdfjs-dist'
 import mammoth from 'mammoth'
 import { extractSkills, extractCandidateSkills, detectCandidateDomain } from '../../matching/skills.js'
 
-// Configure PDF.js worker
+// Configure PDF.js worker using Vite's asset URL so it never fails on external CDNs
 if (typeof window !== 'undefined' && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.mjs`
+  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+    'pdfjs-dist/build/pdf.worker.min.mjs',
+    import.meta.url
+  ).toString()
 }
 
 export const LOCAL_STORAGE_KEY = 'hini_resume_v1'

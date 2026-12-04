@@ -140,9 +140,24 @@ UAE_ALIASES = [
 ]
 
 NON_UAE = [
-    "Saudi Arabia", "Riyadh", "Jeddah", "Dammam", "Qatar", "Doha",
-    "Kuwait", "Bahrain", "Manama", "Oman", "Muscat",
-    "Egypt", "Cairo", "Pakistan", "India",
+    "Saudi Arabia", "KSA", "Riyadh", "Jeddah", "Dammam", "Khobar", "Mecca", "Medina",
+    "Qatar", "Doha", "Kuwait", "Bahrain", "Manama", "Oman", "Muscat",
+    "Egypt", "Cairo", "Alexandria", "Jordan", "Amman", "Lebanon", "Beirut",
+    "Morocco", "Casablanca", "Rabat", "Marrakech", "Tunisia", "Tunis", "Algeria", "Algiers",
+    "Pakistan", "Karachi", "Lahore", "Islamabad",
+    "India", "Bengaluru", "Bangalore", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai", "Noida", "Gurgaon",
+    "Bangladesh", "Dhaka", "Philippines", "Manila", "Cebu", "Bicol",
+    "United Kingdom", "UK", "London", "Manchester", "Birmingham",
+    "United States", "USA", "New York", "California", "Texas", "San Francisco", "Seattle", "Chicago",
+    "Canada", "Toronto", "Vancouver", "Montreal",
+    "Netherlands", "Amsterdam", "Germany", "Berlin", "Munich", "Frankfurt",
+    "France", "Paris", "Spain", "Madrid", "Barcelona", "Italy", "Milan", "Rome",
+    "Turkey", "Turkiye", "Istanbul", "Ankara", "Sweden", "Stockholm",
+    "Poland", "Warsaw", "Krakow", "Greece", "Athens", "Belgium", "Brussels",
+    "Romania", "Bucharest", "Australia", "Sydney", "Melbourne",
+    "Vietnam", "Ho Chi Minh", "Hanoi", "Japan", "Tokyo", "Singapore",
+    "Argentina", "Buenos Aires", "Brazil", "Sao Paulo", "Mexico",
+    "Israel", "Tel Aviv", "Jerusalem", "South Africa", "Nigeria", "Kenya",
 ]
 
 # ---------------------------------------------------------------------------
@@ -264,27 +279,46 @@ def classify_job_role(title: str, description: str = "") -> str:
 
 
 NON_UAE_URL_PATTERNS = re.compile(
-    r'/(pakistan|india|bangladesh|philippines|egypt|jordan|saudi|qatar|oman|kuwait|bahrain)/',
+    r'(?:/(?:pakistan|india|bangladesh|philippines|egypt|jordan|saudi-arabia|saudi|qatar|oman|kuwait|bahrain|'
+    r'uk|united-kingdom|morocco|usa|us|united-states|canada|netherlands|turkiye|turkey|sweden|'
+    r'vietnam|poland|argentina|lebanon|japan|greece|belgium|romania|brazil|spain|australia|'
+    r'tunisia|germany|france|italy|singapore|ireland|mexico|nigeria|kenya|south-africa|algeria|israel)/'
+    r'|new-york-city|united-states-of-america|united-kingdom)',
     re.IGNORECASE
 )
 
-def is_valid_uae_location(location: str, url: str = "") -> bool:
+def is_valid_uae_location(location: str, url: str = "", title: str = "") -> bool:
     """
     Strict UAE Location Validation.
-    Rejects job if location matches NON_UAE list and does not explicitly match a UAE location/alias/area.
+    Rejects Bayt URLs without /uae/, rejects non-UAE URL country slugs,
+    and rejects non-UAE locations/titles unless explicitly matched to UAE.
     """
     loc = (location or "").lower()
     u = (url or "").lower()
+    t = (title or "").lower()
+
+    # Bayt URLs must explicitly belong to UAE (/en/uae/ or /ar/uae/)
+    if "bayt.com" in u and "/uae/" not in u:
+        return False
 
     if NON_UAE_URL_PATTERNS.search(u):
         return False
+
+    uae_all = LOCATIONS + UAE_ALIASES + UAE_AREAS
+
+    # Reject if title explicitly names a non-UAE country/city (e.g. "AI Developer | Casablanca (Morocco)")
+    has_non_uae_title = any(re.search(r'\b' + re.escape(item.lower()) + r'\b', t) for item in NON_UAE)
+    if has_non_uae_title:
+        uae_in_title = any(re.search(r'\b' + re.escape(uae_item.lower()) + r'\b', t) for uae_item in uae_all)
+        if not uae_in_title:
+            return False
 
     # Check if location contains any NON_UAE term
     has_non_uae = any(re.search(r'\b' + re.escape(item.lower()) + r'\b', loc) for item in NON_UAE)
 
     if has_non_uae:
         # Verify if it ALSO explicitly matches any UAE area, alias, or emirate
-        uae_matches = any(re.search(r'\b' + re.escape(uae_item.lower()) + r'\b', loc) for uae_item in (LOCATIONS + UAE_ALIASES + UAE_AREAS))
+        uae_matches = any(re.search(r'\b' + re.escape(uae_item.lower()) + r'\b', loc) for uae_item in uae_all)
         if not uae_matches:
             return False
 
@@ -300,9 +334,12 @@ def is_relevant_tech_job(title: str, description: str = "") -> bool:
     return role_type in ("AI", "Tech")
 
 
-def is_strict_uae_job(location: str, url: str = "", apply_url: str = "") -> bool:
-    """Check strict UAE location validity across location and URLs."""
-    return is_valid_uae_location(location, url) and is_valid_uae_location(location, apply_url)
+def is_strict_uae_job(location: str, url: str = "", apply_url: str = "", title: str = "") -> bool:
+    """Check strict UAE location validity across location, title, and URLs."""
+    return (
+        is_valid_uae_location(location, url, title)
+        and is_valid_uae_location(location, apply_url, title)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -362,10 +399,14 @@ def upsert_jobs(jobs: list[dict]) -> int:
     if not jobs:
         return 0
         
-    # Filter out non-relevant jobs before DB insertion
-    relevant_jobs = [j for j in jobs if is_relevant_tech_job(j["title"], j.get("description") or "")]
+    # Filter out non-relevant and non-UAE jobs before DB insertion
+    relevant_jobs = [
+        j for j in jobs
+        if is_relevant_tech_job(j["title"], j.get("description") or "")
+        and is_strict_uae_job(j.get("location", ""), j.get("url", ""), j.get("apply_url", ""), j.get("title", ""))
+    ]
     if not relevant_jobs:
-        logger.info("No relevant tech jobs to upsert after relevance filtering.")
+        logger.info("No relevant UAE tech jobs to upsert after relevance and geo filtering.")
         return 0
 
     sb = get_supabase()
