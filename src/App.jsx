@@ -2218,11 +2218,11 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
             </div>
 
             {/* Sector Switcher: All UAE Jobs | IT & AI Section | Non-IT High-Demand Section */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', justifyContent: 'center', margin: '0 auto 1rem auto' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem', justifyContent: 'center', margin: '0 auto 1rem auto', maxWidth: '100%' }}>
               {[
                 { id: 'all', label: 'All UAE Jobs', count: sectorCounts.all },
-                { id: 'it', label: 'IT, Software & AI Section', count: sectorCounts.it },
-                { id: 'non_it', label: 'Non-IT High-Demand (Accountant, Sales, HR...)', count: sectorCounts.non_it },
+                { id: 'it', label: 'IT & AI Section', count: sectorCounts.it },
+                { id: 'non_it', label: 'Non-IT High-Demand', count: sectorCounts.non_it },
               ].map(sec => {
                 const isSelected = sectorFilter === sec.id
                 return (
