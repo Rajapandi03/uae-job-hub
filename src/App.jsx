@@ -23,6 +23,7 @@ import {
   X,
   PlusCircle,
   CheckCircle,
+  Copy,
   LogOut,
   User as UserIcon,
   LogIn,
@@ -315,6 +316,16 @@ function mapDbJob(job) {
   const isItRole = isAiRole || MANDATORY_TECH_KEYWORDS_REGEX.test(title)
   const sector = isItRole ? 'it' : 'non_it'
   const roleTag = isAiRole ? 'AI' : isItRole ? 'Tech' : 'Non-IT'
+  const descText = (job.description && job.description !== 'None') ? job.description : ''
+  const safeUrl = safeExternalUrl(job.apply_url || job.url)
+  const combinedText = `${title} ${loc} ${descText}`
+  const workMode = /\b(remote|work from home|wfh)\b/i.test(combinedText)
+    ? 'Remote'
+    : /\bhybrid\b/i.test(combinedText)
+      ? 'Hybrid'
+      : 'Onsite'
+  const isUaenOnly = /\b(uaen only|uae national|uae nationals|emiratisation|emirati only)\b/i.test(`${title} ${descText}`)
+  const isDirectAts = /(myworkdayjobs\.com|greenhouse\.io|lever\.co|ashbyhq\.com|smartrecruiters\.com|icims\.com|taleo\.net|successfactors|careers\.)/i.test(safeUrl)
 
   return {
     id: job.job_hash,
@@ -323,16 +334,18 @@ function mapDbJob(job) {
     companyInitial: comp.charAt(0).toUpperCase() || 'C',
     industry: sourceLabel(job.source),
     location: loc,
-    type: 'Onsite',
-    typeColor: '#16a34a',
+    type: workMode,
+    typeColor: workMode === 'Remote' ? '#0284c7' : workMode === 'Hybrid' ? '#7c3aed' : '#16a34a',
+    isUaenOnly,
+    isDirectAts,
     level: '',
     postedDate: `Posted ${postedRelative}`,
     updatedDate: '',
-    description: (job.description && job.description !== 'None') ? job.description : '',
+    description: descText,
     sector,
     tag: roleTag,
     tags: [roleTag],
-    applyUrl: safeExternalUrl(job.apply_url || job.url),
+    applyUrl: safeUrl,
     source: job.source,
     posted_at: job.posted_at,
     first_seen: job.first_seen,
@@ -1032,6 +1045,25 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
   const [timeFilter, setTimeFilter] = useState('all')
   const [levelFilter, setLevelFilter] = useState('all')
   const [showSavedOnly, setShowSavedOnly] = useState(false)
+  const [showAppliedOnly, setShowAppliedOnly] = useState(false)
+  const [copiedJobId, setCopiedJobId] = useState(null)
+  const [appliedJobIds, setAppliedJobIds] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('uae_applied_jobs_v1') || '[]')
+    } catch {
+      return []
+    }
+  })
+
+  const toggleAppliedJob = (jobId) => {
+    setAppliedJobIds(prev => {
+      const next = prev.includes(jobId) ? prev.filter(id => id !== jobId) : [...prev, jobId]
+      try {
+        localStorage.setItem('uae_applied_jobs_v1', JSON.stringify(next))
+      } catch { }
+      return next
+    })
+  }
 
   const hasActiveFilters = Boolean(
     searchTerm.trim() ||
@@ -1041,7 +1073,8 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
     categoryFilter !== 'all' ||
     timeFilter !== 'all' ||
     levelFilter !== 'all' ||
-    showSavedOnly
+    showSavedOnly ||
+    showAppliedOnly
   )
 
   const resetAllFilters = () => {
@@ -1053,6 +1086,7 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
     setTimeFilter('all')
     setLevelFilter('all')
     setShowSavedOnly(false)
+    setShowAppliedOnly(false)
   }
 
   // Event Filter state
@@ -1432,6 +1466,10 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
       result = result.filter(j => savedJobIds.includes(j.id))
     }
 
+    if (showAppliedOnly) {
+      result = result.filter(j => appliedJobIds.includes(j.id))
+    }
+
     // Filter weak matches (<40) if resume is active and switch is off
     if (resumeData && !showWeakerMatches) {
       result = result.filter(j => {
@@ -1467,12 +1505,12 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
     })
 
     return result
-  }, [allJobs, searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter, showSavedOnly, savedJobIds, resumeData, jobScores, sortOption, showWeakerMatches])
+  }, [allJobs, searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter, showSavedOnly, showAppliedOnly, savedJobIds, appliedJobIds, resumeData, jobScores, sortOption, showWeakerMatches])
 
   useEffect(() => {
     setVisibleJobsCount(10)
     setShowAllJobs(false)
-  }, [searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter, showSavedOnly])
+  }, [searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter, showSavedOnly, showAppliedOnly])
 
   const availableSources = useMemo(() => {
     const defaultSources = ['linkedin', 'indeed', 'bayt', 'naukrigulf', 'gulftalent']
@@ -2348,7 +2386,7 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
                 <button
                   type="button"
-                  onClick={() => setShowSavedOnly(prev => !prev)}
+                  onClick={() => { setShowSavedOnly(prev => !prev); setShowAppliedOnly(false) }}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -2365,6 +2403,26 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                 >
                   <Heart size={14} fill={showSavedOnly ? '#ef4444' : 'none'} color={showSavedOnly ? '#ef4444' : 'currentColor'} />
                   <span>Saved ({savedJobIds.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setShowAppliedOnly(prev => !prev); setShowSavedOnly(false) }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                    padding: '0.38rem 0.8rem',
+                    borderRadius: '8px',
+                    fontSize: '0.78rem',
+                    fontWeight: '700',
+                    border: showAppliedOnly ? '1px solid #16a34a' : '1px solid var(--border, #e2e8f0)',
+                    background: showAppliedOnly ? '#f0fdf4' : '#ffffff',
+                    color: showAppliedOnly ? '#15803d' : 'var(--text-main, #334155)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <CheckCircle size={14} color={showAppliedOnly ? '#16a34a' : 'currentColor'} />
+                  <span>Applied ({appliedJobIds.length})</span>
                 </button>
                 {resumeData && (
                   <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: 'var(--text-muted)', cursor: 'pointer' }}>
@@ -2685,6 +2743,21 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                             {job.tags.map((tag, i) => (
                               <span className="tag" key={i}>{tag}</span>
                             ))}
+                            {job.type && job.type !== 'Onsite' && (
+                              <span className="tag" style={{ background: job.type === 'Remote' ? '#e0f2fe' : '#f3e8ff', color: job.type === 'Remote' ? '#0369a1' : '#7e22ce' }}>
+                                {job.type}
+                              </span>
+                            )}
+                            {job.isUaenOnly && (
+                              <span className="tag" style={{ background: '#fef3c7', color: '#b45309' }}>
+                                UAEN Only
+                              </span>
+                            )}
+                            {job.isDirectAts && (
+                              <span className="tag" style={{ background: '#dcfce7', color: '#15803d' }}>
+                                Direct Employer
+                              </span>
+                            )}
                           </div>
                         )}
 
@@ -2702,6 +2775,20 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                               <Heart size={18} fill={savedJobIds.includes(job.id) ? '#ef4444' : 'none'} />
                             </button>
                             <button
+                              className="icon-btn"
+                              title="Copy job link"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                const link = job.applyUrl || job.url || window.location.href
+                                navigator.clipboard?.writeText(`${job.title} @ ${job.company} (${job.location}) — ${link}`)
+                                setCopiedJobId(job.id)
+                                setTimeout(() => setCopiedJobId(prev => prev === job.id ? null : prev), 1800)
+                              }}
+                              style={{ color: copiedJobId === job.id ? '#16a34a' : undefined }}
+                            >
+                              {copiedJobId === job.id ? <Check size={17} /> : <Copy size={17} />}
+                            </button>
+                            <button
                               className="icon-btn whatsapp"
                               title="Share on WhatsApp"
                               onClick={(e) => {
@@ -2711,6 +2798,30 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                               }}
                             >
                               <MessageCircle size={18} />
+                            </button>
+                            <button
+                              type="button"
+                              title={appliedJobIds.includes(job.id) ? "Marked as Applied" : "Mark as Applied"}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                toggleAppliedJob(job.id)
+                              }}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.25rem',
+                                padding: '0.25rem 0.55rem',
+                                borderRadius: '6px',
+                                fontSize: '0.72rem',
+                                fontWeight: '700',
+                                border: appliedJobIds.includes(job.id) ? '1px solid #16a34a' : '1px solid #e2e8f0',
+                                background: appliedJobIds.includes(job.id) ? '#f0fdf4' : '#f8fafc',
+                                color: appliedJobIds.includes(job.id) ? '#15803d' : '#64748b',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <CheckCircle size={13} />
+                              <span>{appliedJobIds.includes(job.id) ? 'Applied' : 'Mark Applied'}</span>
                             </button>
                           </div>
 
