@@ -97,8 +97,7 @@ NON_IT_TERMS = {
 }
 
 LOCATIONS = [
-    "UAE", "Dubai", "Abu Dhabi", "Sharjah", 
-    "Ajman", "Ras Al Khaimah", "Fujairah", "Umm Al Quwain"
+    "UAE", "Dubai", "Abu Dhabi", "Sharjah"
 ]
 
 # Sites supported by JobSpy for UAE
@@ -106,7 +105,7 @@ LOCATIONS = [
 SITES = ["indeed", "linkedin", "google", "bayt"]
 
 HOURS_OLD = 24          # jobs posted in the last 24 hours (fresh jobs only)
-RESULTS_PER_QUERY = 15  # per site per search term (reduced to offset description fetch load)
+RESULTS_PER_QUERY = 12  # per site per search term (keeps total runtime ~15-20 mins)
 
 
 # ---------------------------------------------------------------------------
@@ -240,7 +239,7 @@ def run(dry_run: bool = False) -> dict:
     seen_hashes = set()
 
     for term in SEARCH_TERMS:
-        target_locs = ["UAE", "Dubai", "Abu Dhabi"] if term in NON_IT_TERMS else LOCATIONS
+        target_locs = ["UAE", "Dubai"] if term in NON_IT_TERMS else LOCATIONS
         for loc in target_locs:
             combo_jobs = scrape_combo(term, loc)
             for job in combo_jobs:

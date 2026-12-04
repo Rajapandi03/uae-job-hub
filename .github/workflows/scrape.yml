@@ -8,10 +8,10 @@ on:
   repository_dispatch:
     types: [scrape_jobs]
 
-# Prevent overlapping runs
+# Prevent overlapping runs without killing an active scrape mid-way
 concurrency:
   group: scrape-jobs
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
