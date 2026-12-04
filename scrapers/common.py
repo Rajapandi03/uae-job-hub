@@ -429,15 +429,23 @@ def upsert_jobs(jobs: list[dict]) -> int:
         return 0
 
     sb = get_supabase()
-    result = (
-        sb.table("jobs")
-        .upsert(
-            relevant_jobs,
-            on_conflict="job_hash",
-        )
-        .execute()
-    )
-    return len(result.data) if result.data else 0
+    total_upserted = 0
+    chunk_size = 200
+    for i in range(0, len(relevant_jobs), chunk_size):
+        chunk = relevant_jobs[i:i + chunk_size]
+        try:
+            result = (
+                sb.table("jobs")
+                .upsert(
+                    chunk,
+                    on_conflict="job_hash",
+                )
+                .execute()
+            )
+            total_upserted += len(result.data) if result.data else len(chunk)
+        except Exception as e:
+            logger.error(f"Supabase upsert chunk error ({len(chunk)} rows): {e}")
+    return total_upserted
 
 
 # ---------------------------------------------------------------------------

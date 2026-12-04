@@ -121,12 +121,12 @@ LOCATIONS = [
     "UAE", "Dubai", "Abu Dhabi", "Sharjah"
 ]
 
-# Sites supported by JobSpy for UAE
-# linkedin, indeed, google, bayt (bayt is built into JobSpy)
-SITES = ["indeed", "linkedin", "google", "bayt"]
+# Sites supported by JobSpy for UAE ('google' removed as it returns 0 UAE jobs and slows runs)
+SITES = ["indeed", "linkedin", "bayt"]
 
 HOURS_OLD = 72          # jobs posted in the last 3 days (matches 3-day DB cleanup)
 RESULTS_PER_QUERY = 25  # per site per search term for higher IT & Non-IT volume
+MAX_RUNTIME_SECONDS = 42 * 60  # graceful stop at 42m so cleanup & resources always finish before 60m limit
 
 
 # ---------------------------------------------------------------------------
@@ -255,22 +255,43 @@ def scrape_combo(search_term: str, location: str) -> list[dict]:
 # Main entry point
 # ---------------------------------------------------------------------------
 def run(dry_run: bool = False) -> dict:
-    """Run all JobSpy scrapes. Returns {source: count} dict."""
+    """Run all JobSpy scrapes with incremental upserts and a 42-min graceful time guard."""
+    start_time = time.time()
     all_jobs = []
+    pending_upsert = []
     seen_hashes = set()
+    total_upserted = 0
 
     for term in SEARCH_TERMS:
+        if time.time() - start_time >= MAX_RUNTIME_SECONDS:
+            logger.warning("Reached 42-minute time guard; stopping JobSpy loop gracefully so cleanup can run.")
+            break
         target_locs = ["UAE", "Dubai"] if term in NON_IT_TERMS else LOCATIONS
         for loc in target_locs:
+            if time.time() - start_time >= MAX_RUNTIME_SECONDS:
+                break
             combo_jobs = scrape_combo(term, loc)
             for job in combo_jobs:
                 if job["job_hash"] not in seen_hashes:
                     seen_hashes.add(job["job_hash"])
                     all_jobs.append(job)
+                    pending_upsert.append(job)
+
+            # Incremental flush every 50 jobs so progress is never lost
+            if not dry_run and len(pending_upsert) >= 50:
+                total_upserted += upsert_jobs(pending_upsert)
+                logger.info(f"  Incremental flush: {total_upserted} jobs upserted so far.")
+                pending_upsert.clear()
+
             # Polite delay: 1-2 seconds between queries
             delay = random.uniform(1, 2)
             logger.info(f"  Sleeping {delay:.1f}s...")
             time.sleep(delay)
+
+    # Flush remaining jobs
+    if not dry_run and pending_upsert:
+        total_upserted += upsert_jobs(pending_upsert)
+        pending_upsert.clear()
 
     # Count per source
     counts = {}
@@ -286,8 +307,7 @@ def run(dry_run: bool = False) -> dict:
         for j in all_jobs[:5]:
             logger.info(f"  Sample: {j['title']} @ {j['company']} [{j['source']}]")
     else:
-        upserted = upsert_jobs(all_jobs)
-        logger.info(f"Upserted {upserted} jobs to Supabase.")
+        logger.info(f"Upserted {total_upserted} total jobs to Supabase.")
 
     return counts
 
