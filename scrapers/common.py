@@ -250,7 +250,7 @@ AI_KEYWORDS_REGEX = re.compile(
 )
 
 IT_TECH_KEYWORDS_REGEX = re.compile(
-    r'\b(software|developer|full stack|fullstack|frontend|backend|web developer|react|node|python|java|\.net|golang|c\+\+|mobile|ios|android|flutter|devops|cloud|cybersecurity|security engineer|soc analyst|solutions architect|scrum master|qa engineer|sdet|test automation|network engineer|system administrator|it support|database administrator|data architect|etl|bi developer|systems analyst|blockchain|robotics|iot|product manager|product owner|business analyst)\b',
+    r'\b(software|developer|full stack|fullstack|frontend|backend|web developer|react|angular|typescript|node|python|java|\.net|golang|c\+\+|mobile|ios|android|flutter|devops|cloud|aws|azure|gcp|cybersecurity|security engineer|soc analyst|solutions architect|cloud architect|scrum master|qa engineer|sdet|test automation|network engineer|system administrator|systems engineer|it support|it specialist|it project manager|database administrator|data architect|etl|bi developer|power bi|tableau|sap|oracle|salesforce|erp|ui/ux|ui ux|ux designer|ui designer|systems analyst|blockchain|robotics|iot|product manager|product owner|business analyst)\b',
     re.IGNORECASE
 )
 
@@ -441,23 +441,22 @@ def upsert_jobs(jobs: list[dict]) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Mark stale jobs as inactive (older than 7 days)
+# Delete old jobs (older than 3 days) to keep database 100% fresh
 # ---------------------------------------------------------------------------
-def deactivate_stale_jobs(days: int = 7):
+def deactivate_stale_jobs(days: int = 3):
     sb = get_supabase()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    
-    # Deactivate jobs whose first_seen is older than 7 days
+
+    # Delete jobs whose first_seen is older than 3 days
     result = (
         sb.table("jobs")
-        .update({"active": False})
+        .delete()
         .lt("first_seen", cutoff)
-        .eq("active", True)
         .execute()
     )
     count = len(result.data) if result.data else 0
     if count:
-        logger.info(f"Deactivated {count} stale jobs (older than {days} days).")
+        logger.info(f"Deleted {count} old jobs (older than {days} days).")
     return count
 
 

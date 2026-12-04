@@ -34,16 +34,37 @@ SEARCH_TERMS = [
     "AI specialist",
     "prompt engineer",
     "RAG engineer",
-    # --- Software & Cloud (Trending IT Roles) ---
+    # --- Software, Cloud, Data, Support & Enterprise IT (High-Volume UAE Roles) ---
     "software engineer",
     "senior software engineer",
     "full stack developer",
     "DevOps engineer",
     "cloud engineer",
+    "cloud architect",
     "backend developer",
     "frontend developer",
     "python developer",
+    "java developer",
+    ".net developer",
+    "react developer",
+    "flutter developer",
+    "mobile developer",
+    "QA engineer",
+    "test automation engineer",
+    "cybersecurity engineer",
     "cybersecurity analyst",
+    "network engineer",
+    "system administrator",
+    "IT support engineer",
+    "IT specialist",
+    "data analyst",
+    "Power BI developer",
+    "SAP consultant",
+    "Oracle developer",
+    "Salesforce developer",
+    "UI UX designer",
+    "IT project manager",
+    "scrum master",
     "tech lead",
     "solutions architect",
     # --- Product & Business Analysis ---
@@ -104,8 +125,8 @@ LOCATIONS = [
 # linkedin, indeed, google, bayt (bayt is built into JobSpy)
 SITES = ["indeed", "linkedin", "google", "bayt"]
 
-HOURS_OLD = 24          # jobs posted in the last 24 hours (fresh jobs only)
-RESULTS_PER_QUERY = 12  # per site per search term (keeps total runtime ~15-20 mins)
+HOURS_OLD = 72          # jobs posted in the last 3 days (matches 3-day DB cleanup)
+RESULTS_PER_QUERY = 25  # per site per search term for higher IT & Non-IT volume
 
 
 # ---------------------------------------------------------------------------

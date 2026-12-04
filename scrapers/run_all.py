@@ -64,13 +64,13 @@ def main():
     except Exception as e:
         logger.error(f"Career pages phase failed: {e}")
 
-    # Deactivate stale jobs
+    # Delete old jobs (>3 days)
     if not DRY_RUN:
-        logger.info("\n>>> Deactivating stale jobs (>7 days)")
+        logger.info("\n>>> Deleting old jobs (>3 days)")
         try:
-            deactivate_stale_jobs(days=7)
+            deactivate_stale_jobs(days=3)
         except Exception as e:
-            logger.error(f"Stale job cleanup failed: {e}")
+            logger.error(f"Old job cleanup failed: {e}")
             
         logger.info("\n>>> Removing duplicate jobs")
         try:
