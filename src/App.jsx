@@ -607,8 +607,8 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
   useEffect(() => {
     const pageMeta = {
       jobs: {
-        title: "Hini – UAE Job Hub | #1 AI Jobs & Tech Jobs in Dubai, Abu Dhabi",
-        desc: "Hini is UAE's #1 job hub for AI & tech jobs. 1000+ new AI, machine learning, software & data roles posted in the last 24 hours. Updated every hour. Apply free."
+        title: "Hini – UAE Job Hub | Live IT, AI & Non-IT Jobs in Dubai, Abu Dhabi",
+        desc: "Hini is UAE's #1 job hub for IT, AI & Non-IT careers. Live openings across Software, AI, Accounting, Sales, HR, Logistics, Engineering & Healthcare across the Emirates."
       },
       events: {
         title: "Hini – UAE Tech & AI Events 2026 | Conferences, Meetups & Workshops in Dubai",
@@ -1896,13 +1896,13 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
           {/* ===== HERO ===== */}
           <section className="hero">
             <div className="hero-content">
-              <h1>Hini – Your <span className="highlight">UAE Job Hub</span> for AI & Tech Careers</h1>
-              <p>{loading ? 'Discover' : `${totalJobs}+`} live UAE IT, Software, Cloud, Data & AI roles from LinkedIn, Indeed, Bayt, Naukrigulf & GulfTalent — all in one place. Updated regularly, apply in one click.</p>
+              <h1>Hini – Your <span className="highlight">UAE Job Hub</span> for IT & Non-IT Careers</h1>
+              <p>{loading ? 'Discover' : `${totalJobs}+`} live UAE IT, AI, Finance, Sales, HR, Engineering & Healthcare roles from LinkedIn, Indeed, Bayt, Naukrigulf & GulfTalent — all in one place. Updated regularly, apply in one click.</p>
 
               <div className="hero-stats">
                 <div className="stat">
                   <h3 className="stat-number">{loading ? '...' : `${totalJobs}`}<span className="stat-plus">+</span></h3>
-                  <p className="stat-label">Active AI & Tech Jobs</p>
+                  <p className="stat-label">Active UAE Jobs</p>
                 </div>
                 <div className="stat">
                   <h3 className="stat-number">{loading ? '...' : `${totalCompanies}`}<span className="stat-plus">+</span></h3>
@@ -1977,7 +1977,7 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                       </span>
                     </div>
                     <p className="resume-matcher-desc">
-                      Upload CV to score & rank all {loading ? '' : `${totalJobs}+ `}live UAE IT & AI roles by your skill match.
+                      Upload CV to score & rank all {loading ? '' : `${totalJobs}+ `}live UAE IT & Non-IT roles by your skill match.
                     </p>
                   </div>
                 </div>
@@ -2223,7 +2223,7 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
               <Search size={20} style={{ color: '#94a3b8' }} />
               <input
                 type="text"
-                placeholder="Search AI & Tech jobs by title, role (e.g. Business Analyst, Product Manager)..."
+                placeholder="Search UAE IT & Non-IT jobs (e.g. Software Engineer, Accountant, HR, Sales, AI)..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 style={{ paddingLeft: '0.75rem' }}
@@ -2879,8 +2879,8 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
 
           {/* ===== EMPLOYER CTA ===== */}
           <section className="section-employer-cta">
-            <h2>Build your AI & Tech dream team, right here in the UAE</h2>
-            <p>Join {loading ? '300+' : `${totalCompanies}+`} companies already hiring through Hini – UAE Job Hub. We connect you with pre-vetted AI & Tech professionals who are ready to make an impact.</p>
+            <h2>Build your dream team, right here in the UAE</h2>
+            <p>Join {loading ? '300+' : `${totalCompanies}+`} companies already hiring through Hini – UAE Job Hub. We connect you with pre-vetted IT & Non-IT professionals who are ready to make an impact.</p>
             <div className="cta-buttons">
               <button className="btn-cta-primary" onClick={() => setShowPostJobModal(true)}>Post Your First Job</button>
               <button className="btn-cta-outline" onClick={() => setShowPostJobModal(true)}>Recruiter Portal</button>
@@ -2889,10 +2889,10 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
 
           {/* ===== FINAL CTA ===== */}
           <section className="section-final-cta">
-            <h2>Ready to advance your AI & Tech career in the UAE?</h2>
-            <p>Join thousands of AI & Tech professionals who've found their dream jobs through our platform.</p>
+            <h2>Ready to advance your career in the UAE?</h2>
+            <p>Join thousands of IT & Non-IT professionals who've found their dream jobs across the Emirates through our platform.</p>
             <div className="final-cta-buttons">
-              <button className="btn-primary" style={{ padding: '0.75rem 2rem' }} onClick={() => document.getElementById('jobs-section')?.scrollIntoView({ behavior: 'smooth' })}>Browse AI & Tech Jobs</button>
+              <button className="btn-primary" style={{ padding: '0.75rem 2rem' }} onClick={() => document.getElementById('jobs-section')?.scrollIntoView({ behavior: 'smooth' })}>Browse All UAE Jobs</button>
             </div>
             <div className="final-cta-note">
               <span style={{ display: 'block', marginBottom: '0.75rem', fontWeight: '500' }}>100% Free Forever • No Subscriptions • Built for Job Seekers</span>
@@ -2914,7 +2914,7 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
               <span className="footer-wordmark">Hini – UAE Job Hub</span>
             </div>
             <p className="footer-brand-desc">
-              Connecting AI & Tech talent with opportunities across the United Arab Emirates.
+              Connecting IT & Non-IT talent with opportunities across the United Arab Emirates.
             </p>
           </div>
           <div className="footer-col">
