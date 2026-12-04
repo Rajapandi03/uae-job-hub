@@ -283,6 +283,16 @@ function isValidJob(job) {
 // ---------------------------------------------------------------------------
 // Map DB job to card-friendly format
 // ---------------------------------------------------------------------------
+// Extract AED salary range/amount from job description/title
+function extractAedSalary(text) {
+  if (!text) return null
+  const m = String(text).match(/(?:AED|DHS)\s*([\d,]+(?:\.\d+)?\s*[kK]?(?:\s*[-–to]+\s*(?:AED|DHS)?\s*[\d,]+(?:\.\d+)?\s*[kK]?)?)|([\d,]+(?:\s*[-–to]+\s*[\d,]+)?)\s*(?:AED|DHS)\b/i)
+  if (!m) return null
+  const raw = (m[1] || m[2] || '').trim()
+  if (!raw || raw.length < 3) return null
+  return `AED ${raw}`
+}
+
 // Safe URL sanitizer: only allow http:// or https:// links to prevent javascript:/data: XSS
 function safeExternalUrl(raw) {
   const s = String(raw || '').trim()
@@ -326,6 +336,7 @@ function mapDbJob(job) {
       : 'Onsite'
   const isUaenOnly = /\b(uaen only|uae national|uae nationals|emiratisation|emirati only)\b/i.test(`${title} ${descText}`)
   const isDirectAts = /(myworkdayjobs\.com|greenhouse\.io|lever\.co|ashbyhq\.com|smartrecruiters\.com|icims\.com|taleo\.net|successfactors|careers\.)/i.test(safeUrl)
+  const salaryBadge = extractAedSalary(`${title} ${descText}`)
 
   return {
     id: job.job_hash,
@@ -338,6 +349,7 @@ function mapDbJob(job) {
     typeColor: workMode === 'Remote' ? '#0284c7' : workMode === 'Hybrid' ? '#7c3aed' : '#16a34a',
     isUaenOnly,
     isDirectAts,
+    salaryBadge,
     level: '',
     postedDate: `Posted ${postedRelative}`,
     updatedDate: '',
@@ -1044,6 +1056,11 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [timeFilter, setTimeFilter] = useState('all')
   const [levelFilter, setLevelFilter] = useState('all')
+  const [workModeFilter, setWorkModeFilter] = useState('all')
+  const [hideUaenOnly, setHideUaenOnly] = useState(false)
+  const [salaryDisclosedOnly, setSalaryDisclosedOnly] = useState(false)
+  const [gratuityBasic, setGratuityBasic] = useState('12000')
+  const [gratuityYears, setGratuityYears] = useState('3')
   const [showSavedOnly, setShowSavedOnly] = useState(false)
   const [showAppliedOnly, setShowAppliedOnly] = useState(false)
   const [copiedJobId, setCopiedJobId] = useState(null)
@@ -1073,6 +1090,9 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
     categoryFilter !== 'all' ||
     timeFilter !== 'all' ||
     levelFilter !== 'all' ||
+    workModeFilter !== 'all' ||
+    hideUaenOnly ||
+    salaryDisclosedOnly ||
     showSavedOnly ||
     showAppliedOnly
   )
@@ -1085,6 +1105,9 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
     setCategoryFilter('all')
     setTimeFilter('all')
     setLevelFilter('all')
+    setWorkModeFilter('all')
+    setHideUaenOnly(false)
+    setSalaryDisclosedOnly(false)
     setShowSavedOnly(false)
     setShowAppliedOnly(false)
   }
@@ -1470,6 +1493,18 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
       result = result.filter(j => appliedJobIds.includes(j.id))
     }
 
+    if (workModeFilter !== 'all') {
+      result = result.filter(j => (j.type || 'Onsite') === workModeFilter)
+    }
+
+    if (hideUaenOnly) {
+      result = result.filter(j => !j.isUaenOnly)
+    }
+
+    if (salaryDisclosedOnly) {
+      result = result.filter(j => Boolean(j.salaryBadge))
+    }
+
     // Filter weak matches (<40) if resume is active and switch is off
     if (resumeData && !showWeakerMatches) {
       result = result.filter(j => {
@@ -1505,12 +1540,12 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
     })
 
     return result
-  }, [allJobs, searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter, showSavedOnly, showAppliedOnly, savedJobIds, appliedJobIds, resumeData, jobScores, sortOption, showWeakerMatches])
+  }, [allJobs, searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter, workModeFilter, hideUaenOnly, salaryDisclosedOnly, showSavedOnly, showAppliedOnly, savedJobIds, appliedJobIds, resumeData, jobScores, sortOption, showWeakerMatches])
 
   useEffect(() => {
     setVisibleJobsCount(10)
     setShowAllJobs(false)
-  }, [searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter, showSavedOnly, showAppliedOnly])
+  }, [searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter, workModeFilter, hideUaenOnly, salaryDisclosedOnly, showSavedOnly, showAppliedOnly])
 
   const availableSources = useMemo(() => {
     const defaultSources = ['linkedin', 'indeed', 'bayt', 'naukrigulf', 'gulftalent']
@@ -1884,6 +1919,60 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
               <button className="subnav-btn" onClick={() => navigateTo('certificates')}>Certificates</button>
               <button className="subnav-btn active" onClick={() => navigateTo('salary')}>Salary Report 2026</button>
               <button className="subnav-btn" onClick={() => navigateTo('news')}>Daily UAE News</button>
+            </div>
+
+            {/* UAE End-of-Service Gratuity Calculator */}
+            <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '1.25rem 1.5rem', marginBottom: '1.75rem', boxShadow: '0 2px 10px rgba(15,23,42,0.04)' }}>
+              <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#0f172a', marginBottom: '0.25rem' }}>
+                UAE End-of-Service Gratuity Calculator (Labour Law)
+              </h3>
+              <p style={{ fontSize: '0.84rem', color: '#64748b', marginBottom: '1rem' }}>
+                Estimate your UAE end-of-service benefit based on monthly basic salary and years of continuous service.
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'flex-end' }}>
+                <div style={{ flex: '1 1 180px' }}>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '0.3rem' }}>
+                    Monthly Basic Salary (AED)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={gratuityBasic}
+                    onChange={(e) => setGratuityBasic(e.target.value)}
+                    className="form-input"
+                    style={{ width: '100%' }}
+                  />
+                </div>
+                <div style={{ flex: '1 1 160px' }}>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '0.3rem' }}>
+                    Years of Service
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={gratuityYears}
+                    onChange={(e) => setGratuityYears(e.target.value)}
+                    className="form-input"
+                    style={{ width: '100%' }}
+                  />
+                </div>
+                <div style={{ flex: '1 1 220px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '10px', padding: '0.65rem 1rem' }}>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#15803d' }}>Estimated Gratuity</div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#166534' }}>
+                    AED {(() => {
+                      const basic = Math.max(0, Number(gratuityBasic) || 0)
+                      const yrs = Math.max(0, Number(gratuityYears) || 0)
+                      if (yrs < 1 || basic <= 0) return '0'
+                      const daily = basic / 30
+                      const first5 = Math.min(yrs, 5) * 21 * daily
+                      const after5 = Math.max(0, yrs - 5) * 30 * daily
+                      const total = Math.min(first5 + after5, basic * 24)
+                      return Math.round(total).toLocaleString('en-US')
+                    })()}
+                  </div>
+                </div>
+              </div>
             </div>
 
             {resourcesLoading ? (
@@ -2380,6 +2469,20 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                   <option value="3d">Last 3 Days</option>
                   <option value="7d">Last 7 Days</option>
                 </select>
+                <select value={workModeFilter} onChange={(e) => setWorkModeFilter(e.target.value)}>
+                  <option value="all">All Work Modes</option>
+                  <option value="Remote">Remote</option>
+                  <option value="Hybrid">Hybrid</option>
+                  <option value="Onsite">Onsite</option>
+                </select>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8rem', color: '#475569', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                  <input type="checkbox" checked={hideUaenOnly} onChange={(e) => setHideUaenOnly(e.target.checked)} />
+                  Hide UAEN Only
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8rem', color: '#475569', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                  <input type="checkbox" checked={salaryDisclosedOnly} onChange={(e) => setSalaryDisclosedOnly(e.target.checked)} />
+                  Salary Disclosed
+                </label>
               </div>
 
               {/* Sort Controls, Saved Jobs & Weaker Matches Switch */}
@@ -2738,11 +2841,16 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                           )
                         })()}
 
-                        {( (job.tags && job.tags.length > 0 && !resumeData) || (job.type && job.type !== 'Onsite') || job.isUaenOnly || job.isDirectAts ) && (
+                        {( (job.tags && job.tags.length > 0 && !resumeData) || (job.type && job.type !== 'Onsite') || job.isUaenOnly || job.isDirectAts || job.salaryBadge ) && (
                           <div className="job-tags">
                             {!resumeData && job.tags && job.tags.map((tag, i) => (
                               <span className="tag" key={i}>{tag}</span>
                             ))}
+                            {job.salaryBadge && (
+                              <span className="tag" style={{ background: '#ecfdf5', color: '#047857', fontWeight: 700 }}>
+                                💰 {job.salaryBadge}
+                              </span>
+                            )}
                             {job.type && job.type !== 'Onsite' && (
                               <span className="tag" style={{ background: job.type === 'Remote' ? '#e0f2fe' : '#f3e8ff', color: job.type === 'Remote' ? '#0369a1' : '#7e22ce' }}>
                                 {job.type}
@@ -3154,12 +3262,17 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
             <p>Your week in UAE AI & Tech — new roles, hiring trends, and key skills. Free, every Sunday.</p>
             <form
               className="newsletter-form"
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault()
-                const email = newsletterEmail.trim()
-                if (!email || !email.includes('@')) {
+                const email = newsletterEmail.trim().toLowerCase()
+                if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
                   setNewsletterStatus('Please enter a valid email address.')
                   return
+                }
+                if (supabase) {
+                  try {
+                    await supabase.from('subscribers').insert([{ email }])
+                  } catch { }
                 }
                 try {
                   const saved = JSON.parse(localStorage.getItem('hini_newsletter_emails') || '[]')

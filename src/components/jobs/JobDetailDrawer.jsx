@@ -72,13 +72,57 @@ export function JobDetailDrawer({
   const [isUploading, setIsUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [showRawDesc, setShowRawDesc] = useState(false)
+  const [aiPrepLoading, setAiPrepLoading] = useState(false)
+  const [aiPrepError, setAiPrepError] = useState('')
+  const [aiPrepResult, setAiPrepResult] = useState('')
+  const [aiPrepCopied, setAiPrepCopied] = useState(false)
 
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab || 'description')
       setShowRawDesc(false)
+      setAiPrepResult('')
+      setAiPrepError('')
     }
-  }, [isOpen, initialTab])
+  }, [isOpen, initialTab, job?.id])
+
+  const generateAiPrep = async (mode) => {
+    if (!job || aiPrepLoading) return
+    setAiPrepLoading(true)
+    setAiPrepError('')
+    setAiPrepResult('')
+    try {
+      const jdSnippet = (job.description || '').slice(0, 1800)
+      const cvSnippet = (resumeData?.text || '').slice(0, 1200)
+      const prompt = mode === 'cover_letter'
+        ? `Write a concise, professional 180-word cover letter for "${job.title}" at "${job.company}" in ${job.location || 'UAE'}.\n\nJob Description:\n${jdSnippet || 'N/A'}\n\nCandidate CV:\n${cvSnippet || 'Not provided (use strong general UAE professional framing).'}`
+        : `List 5 likely interview questions (with brief 1-sentence answer tips) for "${job.title}" at "${job.company}" in ${job.location || 'UAE'}.\n\nJob Description:\n${jdSnippet || 'N/A'}`
+
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [
+            { role: 'system', content: 'You are a helpful UAE career coach. Be concise, practical, and accurate.' },
+            { role: 'user', content: prompt },
+          ],
+          max_tokens: 550,
+          temperature: 0.6,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        throw new Error(data?.error || 'AI service unavailable right now.')
+      }
+      const text = data?.choices?.[0]?.message?.content?.trim()
+      if (!text) throw new Error('Empty response from AI coach.')
+      setAiPrepResult(text)
+    } catch (err) {
+      setAiPrepError(err.message || 'Could not generate AI prep right now.')
+    } finally {
+      setAiPrepLoading(false)
+    }
+  }
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -433,6 +477,16 @@ export function JobDetailDrawer({
                 </span>
               )}
             </button>
+            <button
+              onClick={() => setActiveTab('prep')}
+              className={`pb-2.5 px-3 font-bold text-xs flex items-center gap-1.5 transition border-b-2 ${
+                activeTab === 'prep'
+                  ? 'border-indigo-600 text-indigo-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Lightbulb size={15} /> AI Prep
+            </button>
           </div>
 
           {/* ══════════════════════════════════════════════════════
@@ -679,6 +733,66 @@ export function JobDetailDrawer({
                   {uploadError && (
                     <p className="text-xs text-rose-600 font-semibold mt-2">⚠️ {uploadError}</p>
                   )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ══════════════════════════════════════════════════════
+              TAB 3 — AI COVER LETTER & INTERVIEW PREP
+          ══════════════════════════════════════════════════════ */}
+          {activeTab === 'prep' && (
+            <div className="space-y-4 animate-in fade-in duration-150">
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <h4 className="text-sm font-bold text-slate-900 mb-1">AI Career Coach</h4>
+                <p className="text-xs text-slate-600 mb-3">
+                  Generate a tailored cover letter or practice interview questions for <strong>{job.title}</strong>.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={aiPrepLoading}
+                    onClick={() => generateAiPrep('cover_letter')}
+                    className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition disabled:opacity-60"
+                  >
+                    {aiPrepLoading ? 'Generating...' : 'Generate Cover Letter'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={aiPrepLoading}
+                    onClick={() => generateAiPrep('interview')}
+                    className="px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 text-xs font-bold transition disabled:opacity-60"
+                  >
+                    {aiPrepLoading ? 'Generating...' : '5 Interview Questions'}
+                  </button>
+                </div>
+              </div>
+
+              {aiPrepError && (
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                  ⚠️ {aiPrepError}
+                </div>
+              )}
+
+              {aiPrepResult && (
+                <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-bold text-indigo-600">Generated Result</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(aiPrepResult)
+                        setAiPrepCopied(true)
+                        setTimeout(() => setAiPrepCopied(false), 1800)
+                      }}
+                      className="text-xs font-semibold text-slate-600 hover:text-indigo-600"
+                    >
+                      {aiPrepCopied ? '✓ Copied' : 'Copy'}
+                    </button>
+                  </div>
+                  <div className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                    {aiPrepResult}
+                  </div>
                 </div>
               )}
             </div>

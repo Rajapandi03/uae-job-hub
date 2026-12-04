@@ -137,3 +137,27 @@ CREATE POLICY "Service role can manage resource_items"
     WITH CHECK (auth.role() = 'service_role');
 
 
+-- ============================================================
+-- 8. Create the subscribers table (The Sunday Brief alerts)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS subscribers (
+    id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    email      TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE subscribers ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Public can subscribe with email"
+    ON subscribers
+    FOR INSERT
+    TO anon, authenticated
+    WITH CHECK (email LIKE '%@%.%');
+
+CREATE POLICY "Service role can manage subscribers"
+    ON subscribers
+    FOR ALL
+    USING (auth.role() = 'service_role')
+    WITH CHECK (auth.role() = 'service_role');
+
+
