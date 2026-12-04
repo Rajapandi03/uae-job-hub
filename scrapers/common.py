@@ -254,16 +254,32 @@ IT_TECH_KEYWORDS_REGEX = re.compile(
     re.IGNORECASE
 )
 
+NON_IT_HIGH_DEMAND_KEYWORDS_REGEX = re.compile(
+    r'\b(accountant|accounting|accounts payable|accounts receivable|auditor|audit|financial analyst|finance manager|'
+    r'financial controller|bookkeeper|tax consultant|tax accountant|vat|treasury|credit analyst|credit controller|'
+    r'sales executive|sales manager|sales representative|sales coordinator|telesales|business development|'
+    r'account executive|key account|relationship manager|real estate|property consultant|leasing consultant|retail sales|store manager|merchandiser|'
+    r'hr manager|hr executive|hr generalist|human resources|recruiter|talent acquisition|payroll|'
+    r'document controller|public relations officer|pro officer|office manager|executive assistant|personal assistant|admin coordinator|administrator|receptionist|'
+    r'customer service|customer care|call center|client relations|'
+    r'marketing manager|marketing executive|digital marketing|seo|social media|brand manager|media buyer|performance marketing|content writer|copywriter|graphic designer|event coordinator|'
+    r'supply chain|logistics|procurement|purchasing|buyer|inventory|warehouse|operations manager|fleet manager|shipping coordinator|freight|customs|'
+    r'civil engineer|mep engineer|hvac engineer|mechanical engineer|electrical engineer|structural engineer|site engineer|project engineer|planning engineer|quantity surveyor|hse officer|safety officer|facilities manager|architect|'
+    r'nurse|pharmacist|doctor|physician|medical officer|medical coder|physiotherapist|dentist|clinical|lab technician|'
+    r'hotel manager|hospitality|front office|concierge|restaurant manager|chef|barista|travel consultant|cabin crew|flight attendant|'
+    r'teacher|teaching assistant|academic coordinator|training specialist)\b',
+    re.IGNORECASE
+)
+
 def classify_job_role(title: str, description: str = "") -> str:
     """
-    Classify job title strictly into 'AI', 'Tech', or 'Blocked'.
-    Matches STRICTLY against AI_ROLES, IT_TECH_ROLES, and AI/IT Keywords.
-    Does not use generic fallback or description parsing to avoid false positives.
+    Classify job title into 'AI', 'Tech', 'Non-IT', or 'Blocked'.
+    Blocks non-job tutorial/dictionary titles; allows AI, IT/Tech, and high-demand UAE Non-IT roles.
     """
     t = clean_string(title)
     if not t:
         return "Blocked"
-    if NON_JOB_TITLE_BLOCKLIST.search(t) or NON_TECH_BLOCKLIST.search(t):
+    if NON_JOB_TITLE_BLOCKLIST.search(t):
         return "Blocked"
 
     # AI Role Check
@@ -274,7 +290,10 @@ def classify_job_role(title: str, description: str = "") -> str:
     if any(re.search(r'\b' + re.escape(role) + r'\b', t, re.IGNORECASE) for role in IT_TECH_ROLES) or IT_TECH_KEYWORDS_REGEX.search(t):
         return "Tech"
 
-    # Completely removed description checks and broad TECH_ALLOWLIST checks
+    # High-Demand UAE Non-IT Role Check (Finance, Sales, HR, Marketing, Logistics, Civil/MEP, Healthcare)
+    if NON_IT_HIGH_DEMAND_KEYWORDS_REGEX.search(t):
+        return "Non-IT"
+
     return "Blocked"
 
 
@@ -327,11 +346,11 @@ def is_valid_uae_location(location: str, url: str = "", title: str = "") -> bool
 
 def is_relevant_tech_job(title: str, description: str = "") -> bool:
     """
-    Gatekeeper: Returns True ONLY if job title classifies as 'AI' or 'Tech'.
-    Anything matching neither gets blocked.
+    Gatekeeper: Returns True if job title classifies as 'AI', 'Tech', or 'Non-IT' (high-demand UAE roles).
+    Only 'Blocked' (tutorials, dictionaries, spam) gets rejected.
     """
     role_type = classify_job_role(title, description)
-    return role_type in ("AI", "Tech")
+    return role_type in ("AI", "Tech", "Non-IT")
 
 
 def is_strict_uae_job(location: str, url: str = "", apply_url: str = "", title: str = "") -> bool:

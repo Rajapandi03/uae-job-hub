@@ -178,7 +178,10 @@ const NON_UAE_URL_REGEX = /(?:\/(?:pakistan|india|bangladesh|philippines|egypt|j
 const NON_UAE_LOC_REGEX = /\b(pakistan|india|bangladesh|philippines|egypt|jordan|lebanon|saudi arabia|saudi|riyadh|jeddah|dammam|qatar|doha|oman|muscat|kuwait|bahrain|manama|morocco|casablanca|rabat|tunisia|algeria|uk|united kingdom|london|manchester|united states|usa|new york|california|texas|canada|toronto|vancouver|netherlands|amsterdam|turkey|turkiye|istanbul|ankara|sweden|stockholm|vietnam|poland|warsaw|argentina|japan|tokyo|greece|belgium|romania|brazil|spain|madrid|australia|sydney|germany|berlin|france|paris|israel|tel aviv|hyderabad|bengaluru|bangalore|mumbai|delhi|karachi|lahore|islamabad|chennai|pune|gurgaon|noida|manila|bicol)\b/i
 const UAE_EXPLICIT_REGEX = /\b(uae|united arab emirates|dubai|abu dhabi|sharjah|ajman|ras al khaimah|fujairah|umm al quwain|al ain)\b/i
 
+const NON_IT_HIGH_DEMAND_REGEX = /\b(accountant|accounting|accounts payable|accounts receivable|auditor|audit|financial analyst|finance manager|financial controller|bookkeeper|tax consultant|tax accountant|vat|treasury|credit analyst|credit controller|sales executive|sales manager|sales representative|sales coordinator|telesales|business development|account executive|key account|relationship manager|real estate|property consultant|leasing consultant|retail sales|store manager|merchandiser|hr manager|hr executive|hr generalist|human resources|recruiter|talent acquisition|payroll|document controller|public relations officer|pro officer|office manager|executive assistant|personal assistant|admin coordinator|administrator|receptionist|customer service|customer care|call center|client relations|marketing manager|marketing executive|digital marketing|seo|social media|brand manager|media buyer|performance marketing|content writer|copywriter|graphic designer|event coordinator|supply chain|logistics|procurement|purchasing|buyer|inventory|warehouse|operations manager|fleet manager|shipping coordinator|freight|customs|civil engineer|mep engineer|hvac engineer|mechanical engineer|electrical engineer|structural engineer|site engineer|project engineer|planning engineer|quantity surveyor|hse officer|safety officer|facilities manager|nurse|pharmacist|doctor|physician|medical officer|medical coder|physiotherapist|dentist|clinical|lab technician|hotel manager|hospitality|front office|concierge|restaurant manager|chef|barista|travel consultant|cabin crew|flight attendant|teacher|teaching assistant|academic coordinator|training specialist)\b/i
+
 const CATEGORY_PATTERNS = {
+  // IT & AI Categories
   software: /\b(software|developer|full[- ]?stack|fullstack|frontend|front[- ]?end|backend|back[- ]?end|web developer|react|node|vue|angular|typescript|javascript|python|java|\.net|golang|rust|php|ruby|mobile|ios|android|flutter|api|microservices|coder|programmer)\b/i,
   ai: /\b(ai|artificial intelligence|machine learning|ml engineer|deep learning|genai|generative ai|llm|nlp|computer vision|prompt|rag|mlops|llmops|agentic|data scientist)\b/i,
   cloud: /\b(cloud|devops|site reliability|sre|platform engineer|infrastructure|kubernetes|docker|terraform|aws|azure|gcp|linux)\b/i,
@@ -188,10 +191,19 @@ const CATEGORY_PATTERNS = {
   support: /\b(it support|helpdesk|help desk|desktop support|service desk|technical support|system support|system administrator|sysadmin|systems engineer|network engineer|it specialist|active directory)\b/i,
   product: /\b(product manager|product owner|business analyst|systems analyst|technical product manager|technical business analyst|scrum master|agile)\b/i,
   leadership: /\b(tech lead|solutions architect|enterprise architect|technical architect|engineering manager|it manager|cto|cio|head of it|principal engineer|director)\b/i,
+  // Non-IT High-Demand UAE Categories
+  finance: /\b(accountant|accounting|accounts payable|accounts receivable|auditor|audit|financial analyst|finance manager|financial controller|bookkeeper|tax consultant|tax accountant|vat|treasury|credit analyst|credit controller)\b/i,
+  sales: /\b(sales executive|sales manager|sales representative|sales coordinator|telesales|business development|account executive|key account|relationship manager|real estate|property consultant|leasing consultant|retail sales|store manager|merchandiser)\b/i,
+  hr: /\b(hr manager|hr executive|hr generalist|human resources|recruiter|talent acquisition|payroll|document controller|public relations officer|pro officer|office manager|executive assistant|personal assistant|admin coordinator|administrator|receptionist|customer service|customer care|call center|client relations)\b/i,
+  marketing: /\b(marketing manager|marketing executive|digital marketing|seo|social media|brand manager|media buyer|performance marketing|content writer|copywriter|graphic designer|event coordinator)\b/i,
+  logistics: /\b(supply chain|logistics|procurement|purchasing|buyer|inventory|warehouse|fleet manager|shipping coordinator|freight|customs)\b/i,
+  engineering: /\b(civil engineer|mep engineer|hvac engineer|mechanical engineer|electrical engineer|structural engineer|site engineer|project engineer|planning engineer|quantity surveyor|hse officer|safety officer|facilities manager)\b/i,
+  healthcare: /\b(nurse|pharmacist|doctor|physician|medical officer|medical coder|physiotherapist|dentist|clinical|lab technician)\b/i,
+  operations: /\b(operations manager|hotel manager|hospitality|front office|concierge|restaurant manager|chef|barista|travel consultant|cabin crew|flight attendant|teacher|teaching assistant|academic coordinator|training specialist)\b/i,
 }
 
-const CATEGORY_VIEW_TABS = [
-  { id: 'all', label: 'All UAE IT & AI' },
+const IT_CATEGORY_TABS = [
+  { id: 'all', label: 'All IT & AI' },
   { id: 'software', label: 'Software & Full-Stack' },
   { id: 'ai', label: 'AI & ML' },
   { id: 'cloud', label: 'Cloud & DevOps' },
@@ -201,6 +213,33 @@ const CATEGORY_VIEW_TABS = [
   { id: 'support', label: 'IT Support & Systems' },
   { id: 'product', label: 'Product & BA' },
   { id: 'leadership', label: 'IT Leadership' },
+]
+
+const NON_IT_CATEGORY_TABS = [
+  { id: 'all', label: 'All Non-IT' },
+  { id: 'finance', label: 'Accounting & Finance' },
+  { id: 'sales', label: 'Sales, Retail & Real Estate' },
+  { id: 'hr', label: 'HR, Admin & Customer Care' },
+  { id: 'marketing', label: 'Marketing & Design' },
+  { id: 'logistics', label: 'Supply Chain & Warehouse' },
+  { id: 'engineering', label: 'Civil, MEP & HSE' },
+  { id: 'healthcare', label: 'Healthcare & Medical' },
+  { id: 'operations', label: 'Hospitality, Ops & Teaching' },
+]
+
+const ALL_CATEGORY_TABS = [
+  { id: 'all', label: 'All UAE Roles' },
+  { id: 'software', label: 'Software & Full-Stack' },
+  { id: 'ai', label: 'AI & ML' },
+  { id: 'cloud', label: 'Cloud & DevOps' },
+  { id: 'data', label: 'Data & Analytics' },
+  { id: 'finance', label: 'Accounting & Finance' },
+  { id: 'sales', label: 'Sales & BD' },
+  { id: 'hr', label: 'HR & Recruitment' },
+  { id: 'marketing', label: 'Marketing' },
+  { id: 'logistics', label: 'Supply Chain & Logistics' },
+  { id: 'engineering', label: 'Civil / MEP' },
+  { id: 'healthcare', label: 'Healthcare' },
 ]
 
 function isValidJob(job) {
@@ -222,7 +261,6 @@ function isValidJob(job) {
   if (source === 'gulftalent' && url && !url.includes('gulftalent.com')) return false
 
   if (INVALID_JOB_TITLE_REGEX.test(title)) return false
-  if (NON_IT_BLOCKLIST_REGEX.test(title)) return false
 
   if (comp.includes('merriam-webster') || comp.includes('w3schools') || comp.includes('wikipedia') || comp.includes('geeksforgeeks') || comp.includes('mech lesson') || comp.includes('scientific american') || comp.includes('data.gov')) {
     return false
@@ -233,8 +271,8 @@ function isValidJob(job) {
     return false
   }
 
-  // Enforce mandatory tech/AI keyword requirement for all jobs
-  if (!MANDATORY_TECH_KEYWORDS_REGEX.test(title)) {
+  // Allow IT/Tech/AI roles OR high-demand UAE Non-IT roles (Accountant, Finance, Sales, HR, Marketing, Logistics, Civil/MEP, Healthcare)
+  if (!MANDATORY_TECH_KEYWORDS_REGEX.test(title) && !NON_IT_HIGH_DEMAND_REGEX.test(title)) {
     return false
   }
 
@@ -259,7 +297,9 @@ function mapDbJob(job) {
   const postedRelative = timeAgo(bestDate) || timeAgo(job.first_seen) || 'Just now'
 
   const isAiRole = /\b(ai engineer|artificial intelligence|machine learning|ml engineer|deep learning|generative ai|genai|llm|agentic|ai agent|multi-agent|applied ai|ai developer|full stack ai|nlp|computer vision|rag engineer|prompt engineer|conversational ai|mlops|llmops|ai platform|ai research|research scientist|applied scientist|data scientist|data engineer|data analyst|analytics engineer|ai|ml)\b/i.test(title)
-  const roleTag = isAiRole ? 'AI' : 'Tech'
+  const isItRole = isAiRole || MANDATORY_TECH_KEYWORDS_REGEX.test(title)
+  const sector = isItRole ? 'it' : 'non_it'
+  const roleTag = isAiRole ? 'AI' : isItRole ? 'Tech' : 'Non-IT'
 
   return {
     id: job.job_hash,
@@ -274,6 +314,7 @@ function mapDbJob(job) {
     postedDate: `Posted ${postedRelative}`,
     updatedDate: '',
     description: (job.description && job.description !== 'None') ? job.description : '',
+    sector,
     tag: roleTag,
     tags: [roleTag],
     applyUrl: job.apply_url || job.url,
@@ -966,6 +1007,7 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
   const [searchTerm, setSearchTerm] = useState('')
   const [locationFilter, setLocationFilter] = useState('All Emirates')
   const [sourceFilter, setSourceFilter] = useState('all')
+  const [sectorFilter, setSectorFilter] = useState('all') // 'all' | 'it' | 'non_it'
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [timeFilter, setTimeFilter] = useState('all')
   const [levelFilter, setLevelFilter] = useState('all')
@@ -1211,11 +1253,12 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
     return list.slice(0, 3)
   }, [resumeData, jobScores, allJobs])
 
-  // Compute live counts per IT/Tech/AI category (after UAE geo-validation)
-  const categoryCounts = useMemo(() => {
-    const counts = { all: 0 }
-    for (const tab of CATEGORY_VIEW_TABS) {
-      if (tab.id !== 'all') counts[tab.id] = 0
+  // Compute live counts per sector & category (after UAE geo-validation)
+  const { sectorCounts, categoryCounts } = useMemo(() => {
+    const sCounts = { all: 0, it: 0, non_it: 0 }
+    const cCounts = { all: 0 }
+    for (const key of Object.keys(CATEGORY_PATTERNS)) {
+      cCounts[key] = 0
     }
     for (const j of allJobs) {
       const u = (j.applyUrl || j.url || '').toLowerCase()
@@ -1225,17 +1268,23 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
       if (NON_UAE_URL_REGEX.test(u)) continue
       if (NON_UAE_LOC_REGEX.test(loc) && !UAE_EXPLICIT_REGEX.test(loc)) continue
       if (NON_UAE_LOC_REGEX.test(title) && !UAE_EXPLICIT_REGEX.test(title)) continue
-      if (NON_IT_BLOCKLIST_REGEX.test(title)) continue
 
-      counts.all += 1
+      const jobSector = j.sector || (MANDATORY_TECH_KEYWORDS_REGEX.test(j.title || '') ? 'it' : 'non_it')
+      sCounts.all += 1
+      if (jobSector === 'it') sCounts.it += 1
+      else sCounts.non_it += 1
+
+      if (sectorFilter !== 'all' && jobSector !== sectorFilter) continue
+
+      cCounts.all += 1
       for (const [catKey, pattern] of Object.entries(CATEGORY_PATTERNS)) {
         if (pattern.test(j.title || '')) {
-          counts[catKey] = (counts[catKey] || 0) + 1
+          cCounts[catKey] = (cCounts[catKey] || 0) + 1
         }
       }
     }
-    return counts
-  }, [allJobs])
+    return { sectorCounts: sCounts, categoryCounts: cCounts }
+  }, [allJobs, sectorFilter])
 
   // Apply job filters and sorting
   const filteredJobs = useMemo(() => {
@@ -1250,9 +1299,15 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
       if (NON_UAE_URL_REGEX.test(u)) return false
       if (NON_UAE_LOC_REGEX.test(loc) && !UAE_EXPLICIT_REGEX.test(loc)) return false
       if (NON_UAE_LOC_REGEX.test(title) && !UAE_EXPLICIT_REGEX.test(title)) return false
-      if (NON_IT_BLOCKLIST_REGEX.test(title)) return false
       return true
     })
+
+    if (sectorFilter !== 'all') {
+      result = result.filter(j => {
+        const jobSector = j.sector || (MANDATORY_TECH_KEYWORDS_REGEX.test(j.title || '') ? 'it' : 'non_it')
+        return jobSector === sectorFilter
+      })
+    }
 
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase()
@@ -1365,12 +1420,12 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
     })
 
     return result
-  }, [allJobs, searchTerm, locationFilter, sourceFilter, categoryFilter, timeFilter, levelFilter, resumeData, jobScores, sortOption, showWeakerMatches])
+  }, [allJobs, searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter, resumeData, jobScores, sortOption, showWeakerMatches])
 
   useEffect(() => {
     setVisibleJobsCount(10)
     setShowAllJobs(false)
-  }, [searchTerm, locationFilter, sourceFilter, categoryFilter, timeFilter, levelFilter])
+  }, [searchTerm, locationFilter, sourceFilter, sectorFilter, categoryFilter, timeFilter, levelFilter])
 
   const availableSources = useMemo(() => {
     const defaultSources = ['linkedin', 'indeed', 'bayt', 'naukrigulf', 'gulftalent']
@@ -2073,13 +2128,58 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
           {/* ===== LATEST JOBS ===== */}
           <section className="section-jobs" id="jobs-section">
             <div className="section-title">
-              <h2>All UAE IT, Software & AI Opportunities</h2>
-              <p>Discover live IT, Software, Cloud, Cybersecurity, Data & AI roles across the Emirates</p>
+              <h2>All UAE IT, AI & High-Demand Jobs</h2>
+              <p>Switch between IT & Tech roles and high-demand Non-IT careers across the Emirates</p>
             </div>
 
-            {/* Interactive IT & Tech Category View Tabs */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'center', margin: '0 auto 1.25rem auto', maxWidth: '1050px' }}>
-              {CATEGORY_VIEW_TABS.map(tab => {
+            {/* Sector Switcher: All UAE Jobs | IT & AI Section | Non-IT High-Demand Section */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', justifyContent: 'center', margin: '0 auto 1rem auto' }}>
+              {[
+                { id: 'all', label: 'All UAE Jobs', count: sectorCounts.all },
+                { id: 'it', label: 'IT, Software & AI Section', count: sectorCounts.it },
+                { id: 'non_it', label: 'Non-IT High-Demand (Accountant, Sales, HR...)', count: sectorCounts.non_it },
+              ].map(sec => {
+                const isSelected = sectorFilter === sec.id
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    onClick={() => { setSectorFilter(sec.id); setCategoryFilter('all') }}
+                    style={{
+                      padding: '0.55rem 1.1rem',
+                      borderRadius: '10px',
+                      fontSize: '0.86rem',
+                      fontWeight: '700',
+                      border: isSelected ? '2px solid #4f46e5' : '1px solid var(--border, #e2e8f0)',
+                      background: isSelected ? 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)' : '#ffffff',
+                      color: isSelected ? '#ffffff' : 'var(--text-main, #1e293b)',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      boxShadow: isSelected ? '0 4px 12px rgba(79, 70, 229, 0.22)' : 'none',
+                      transition: 'all 0.15s ease',
+                    }}
+                  >
+                    <span>{sec.label}</span>
+                    <span style={{
+                      fontSize: '0.75rem',
+                      padding: '0.1rem 0.48rem',
+                      borderRadius: '9999px',
+                      background: isSelected ? 'rgba(255,255,255,0.22)' : '#f1f5f9',
+                      color: isSelected ? '#ffffff' : '#475569',
+                      fontWeight: '700',
+                    }}>
+                      {sec.count}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+
+            {/* Interactive Category View Tabs */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'center', margin: '0 auto 1.25rem auto', maxWidth: '1080px' }}>
+              {(sectorFilter === 'it' ? IT_CATEGORY_TABS : sectorFilter === 'non_it' ? NON_IT_CATEGORY_TABS : ALL_CATEGORY_TABS).map(tab => {
                 const isActive = categoryFilter === tab.id
                 const count = categoryCounts[tab.id] ?? 0
                 return (
@@ -2157,15 +2257,27 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                 </select>
                 <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
                   <option value="all">All Role Categories</option>
-                  <option value="ai">AI & Machine Learning</option>
-                  <option value="software">Software & Full-Stack</option>
-                  <option value="data">Data Science & Analytics</option>
-                  <option value="cloud">Cloud & DevOps</option>
-                  <option value="security">Cybersecurity</option>
-                  <option value="qa">QA & Software Testing</option>
-                  <option value="product">Product & Business Analysis</option>
-                  <option value="leadership">IT Leadership & Architecture</option>
-                  <option value="support">IT Support & Systems</option>
+                  <optgroup label="IT, Software & AI">
+                    <option value="software">Software & Full-Stack</option>
+                    <option value="ai">AI & Machine Learning</option>
+                    <option value="data">Data Science & Analytics</option>
+                    <option value="cloud">Cloud & DevOps</option>
+                    <option value="security">Cybersecurity</option>
+                    <option value="qa">QA & Software Testing</option>
+                    <option value="product">Product & Business Analysis</option>
+                    <option value="leadership">IT Leadership & Architecture</option>
+                    <option value="support">IT Support & Systems</option>
+                  </optgroup>
+                  <optgroup label="Non-IT High-Demand (UAE)">
+                    <option value="finance">Accounting & Finance</option>
+                    <option value="sales">Sales & Real Estate</option>
+                    <option value="hr">HR & Recruitment</option>
+                    <option value="marketing">Marketing & Digital</option>
+                    <option value="logistics">Supply Chain & Logistics</option>
+                    <option value="engineering">Civil / MEP Engineering</option>
+                    <option value="healthcare">Healthcare & Medical</option>
+                    <option value="operations">Operations & Hospitality</option>
+                  </optgroup>
                 </select>
                 <select value={levelFilter} onChange={(e) => setLevelFilter(e.target.value)}>
                   <option value="all">All Levels</option>

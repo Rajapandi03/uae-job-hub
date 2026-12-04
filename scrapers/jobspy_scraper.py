@@ -50,7 +50,51 @@ SEARCH_TERMS = [
     "business analyst",
     "product manager",
     "product owner",
+    # --- High-Demand UAE Non-IT Roles ---
+    "accountant",
+    "senior accountant",
+    "accounts payable",
+    "financial analyst",
+    "auditor",
+    "HR manager",
+    "HR executive",
+    "recruiter",
+    "document controller",
+    "office administrator",
+    "customer service",
+    "receptionist",
+    "sales executive",
+    "business development manager",
+    "real estate agent",
+    "store manager",
+    "digital marketing",
+    "graphic designer",
+    "supply chain",
+    "logistics coordinator",
+    "procurement officer",
+    "warehouse supervisor",
+    "civil engineer",
+    "MEP engineer",
+    "quantity surveyor",
+    "safety officer",
+    "facilities manager",
+    "registered nurse",
+    "pharmacist",
+    "operations manager",
+    "hotel manager",
+    "teacher",
 ]
+
+NON_IT_TERMS = {
+    "accountant", "senior accountant", "accounts payable", "financial analyst", "auditor",
+    "HR manager", "HR executive", "recruiter", "document controller", "office administrator",
+    "customer service", "receptionist", "sales executive", "business development manager",
+    "real estate agent", "store manager", "digital marketing", "graphic designer",
+    "supply chain", "logistics coordinator", "procurement officer", "warehouse supervisor",
+    "civil engineer", "MEP engineer", "quantity surveyor", "safety officer",
+    "facilities manager", "registered nurse", "pharmacist", "operations manager",
+    "hotel manager", "teacher",
+}
 
 LOCATIONS = [
     "UAE", "Dubai", "Abu Dhabi", "Sharjah", 
@@ -196,14 +240,15 @@ def run(dry_run: bool = False) -> dict:
     seen_hashes = set()
 
     for term in SEARCH_TERMS:
-        for loc in LOCATIONS:
+        target_locs = ["UAE", "Dubai", "Abu Dhabi"] if term in NON_IT_TERMS else LOCATIONS
+        for loc in target_locs:
             combo_jobs = scrape_combo(term, loc)
             for job in combo_jobs:
                 if job["job_hash"] not in seen_hashes:
                     seen_hashes.add(job["job_hash"])
                     all_jobs.append(job)
-            # Polite delay: 2-4 seconds between queries (increased for description fetching)
-            delay = random.uniform(2, 4)
+            # Polite delay: 1-2 seconds between queries
+            delay = random.uniform(1, 2)
             logger.info(f"  Sleeping {delay:.1f}s...")
             time.sleep(delay)
 
