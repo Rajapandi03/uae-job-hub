@@ -1064,6 +1064,8 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
   const [showSavedOnly, setShowSavedOnly] = useState(false)
   const [showAppliedOnly, setShowAppliedOnly] = useState(false)
   const [copiedJobId, setCopiedJobId] = useState(null)
+  const [smartApplyingJobId, setSmartApplyingJobId] = useState(null)
+  const [smartApplyToast, setSmartApplyToast] = useState(null)
   const [appliedJobIds, setAppliedJobIds] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('uae_applied_jobs_v1') || '[]')
@@ -1080,6 +1082,60 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
       } catch { }
       return next
     })
+  }
+
+  const handleSmartApply = async (job) => {
+    if (!job || smartApplyingJobId) return
+    setSmartApplyingJobId(job.id)
+    const fallbackLetter = `Dear Hiring Team at ${job.company},\n\nI am excited to apply for the ${job.title} role in ${job.location || 'UAE'}. My experience aligns strongly with your requirements, and I would welcome the opportunity to contribute to ${job.company}.\n\nBest regards`
+    let coverText = fallbackLetter
+
+    try {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 6000)
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          messages: [
+            { role: 'system', content: 'Write a concise, ready-to-paste 120-word UAE job application cover letter. No placeholders.' },
+            { role: 'user', content: `Role: ${job.title} at ${job.company} (${job.location || 'UAE'})\nJD: ${(job.description || '').slice(0, 1000)}\nCandidate CV: ${(resumeData?.text || '').slice(0, 900)}` },
+          ],
+          max_tokens: 280,
+          temperature: 0.6,
+        }),
+      })
+      clearTimeout(timer)
+      if (res.ok) {
+        const data = await res.json()
+        const aiText = data?.choices?.[0]?.message?.content?.trim()
+        if (aiText) coverText = aiText
+      }
+    } catch {
+      // Graceful fallback to instant template
+    }
+
+    try {
+      await navigator.clipboard?.writeText(coverText)
+    } catch { }
+
+    if (!appliedJobIds.includes(job.id)) {
+      toggleAppliedJob(job.id)
+    }
+
+    const targetUrl = safeExternalUrl(job.applyUrl || job.url)
+    if (targetUrl !== '#') {
+      window.open(targetUrl, '_blank', 'noopener,noreferrer')
+    }
+
+    setSmartApplyToast({
+      title: job.title,
+      company: job.company,
+      url: targetUrl,
+    })
+    setTimeout(() => setSmartApplyToast(null), 6000)
+    setSmartApplyingJobId(null)
   }
 
   const hasActiveFilters = Boolean(
@@ -2933,16 +2989,44 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
                             </button>
                           </div>
 
-                          <a
-                            href={job.applyUrl || job.url || '#'}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn-apply"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {job.source ? applyLabel(job.source) : 'Apply Now'}
-                            <ExternalLink size={14} style={{ marginLeft: 4 }} />
-                          </a>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              disabled={smartApplyingJobId === job.id}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                handleSmartApply(job)
+                              }}
+                              title="Auto-generate & copy tailored cover letter, mark Applied, and open Apply page"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.3rem',
+                                padding: '0.45rem 0.75rem',
+                                borderRadius: '8px',
+                                fontSize: '0.78rem',
+                                fontWeight: '700',
+                                border: '1px solid #4f46e5',
+                                background: '#eef2ff',
+                                color: '#4338ca',
+                                cursor: 'pointer',
+                                opacity: smartApplyingJobId === job.id ? 0.65 : 1,
+                              }}
+                            >
+                              <Sparkles size={13} />
+                              <span>{smartApplyingJobId === job.id ? 'Preparing...' : 'Smart Apply'}</span>
+                            </button>
+                            <a
+                              href={job.applyUrl || job.url || '#'}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-apply"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {job.source ? applyLabel(job.source) : 'Apply Now'}
+                              <ExternalLink size={14} style={{ marginLeft: 4 }} />
+                            </a>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -3655,7 +3739,46 @@ Respond directly to the user's query adhering STRICTLY to your rules. Do not jus
         savedJobIds={savedJobIds}
         onToggleSaveJob={toggleSaveJob}
         onFileUpload={handleFileUpload}
+        onSmartApply={handleSmartApply}
+        smartApplyingJobId={smartApplyingJobId}
       />
+
+      {/* Smart Apply Toast Notification */}
+      {smartApplyToast && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: '1.25rem',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 9999,
+            background: '#0f172a',
+            color: '#ffffff',
+            padding: '0.75rem 1.15rem',
+            borderRadius: '12px',
+            boxShadow: '0 10px 25px rgba(15,23,42,0.35)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.75rem',
+            maxWidth: '92vw',
+            fontSize: '0.82rem',
+          }}
+        >
+          <span>
+            ✅ Cover letter copied & marked <strong>Applied</strong> for <strong>{smartApplyToast.title}</strong>!
+          </span>
+          {smartApplyToast.url !== '#' && (
+            <a
+              href={smartApplyToast.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: '#a5b4fc', fontWeight: 700, textDecoration: 'underline', whiteSpace: 'nowrap' }}
+            >
+              Open Link
+            </a>
+          )}
+        </div>
+      )}
 
     </div>
   )

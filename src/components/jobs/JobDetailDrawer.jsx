@@ -65,6 +65,8 @@ export function JobDetailDrawer({
   savedJobIds = [],
   onToggleSaveJob,
   onFileUpload,
+  onSmartApply,
+  smartApplyingJobId,
   initialTab = 'description'
 }) {
   const [activeTab, setActiveTab] = useState(initialTab)
@@ -801,7 +803,18 @@ export function JobDetailDrawer({
 
         {/* ── APPLY CTA FOOTER ──────────────────────────────────── */}
         <div className="pt-4 border-t border-slate-200 mt-6 pb-2 sticky bottom-0 bg-white">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {onSmartApply && (
+              <button
+                type="button"
+                disabled={smartApplyingJobId === job.id}
+                onClick={() => onSmartApply(job)}
+                className="py-3 px-4 rounded-xl border border-indigo-600 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+              >
+                <Sparkles size={15} />
+                {smartApplyingJobId === job.id ? 'Preparing...' : 'Smart Apply'}
+              </button>
+            )}
             <a
               href={job.applyUrl || job.url || '#'}
               target="_blank"
