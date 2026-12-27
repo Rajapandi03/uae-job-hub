@@ -118,13 +118,20 @@ PAT_AI_TIER2 = re.compile(
     r"ai\s*governance|ai\s*policy|ai\s*adoption|ai\s*consult|faculty.*ai|ai\s*product)",
     re.I,
 )
-PAT_AI_NOISE = re.compile(
-    r"\b(intern|internship|working\s*student|sales\s*(?:executive|representative|manager)|"
+PAT_AI_NOISE_CORE = re.compile(
+    r"\b(sales\s*(?:executive|representative|manager)|"
     r"marketing\s*(?:executive|coordinator)|recruiter|hr\b|accountant|civil\s*engineer|"
     r"mechanical\s*engineer|electrical\s*engineer|nurse|pharmacist|driver|cleaner|chef|"
     r"kids\s*robotics|teacher|receptionist|customer\s*service|tutor|air\s*traffic|"
     r"office\s*assistant|office\s*boy|uae\s*national|graphic\s*designer|video\s*editor|"
     r"food\s*delivery\s*ai\s*response)\b",
+    re.I,
+)
+PAT_AI_INTERN_NOISE = re.compile(r"\b(intern|internship|working\s*student)\b", re.I)
+
+PAT_CRM_TITLE = re.compile(
+    r"(\bcrm\b.*(?:developer|engineer|consultant|architect|specialist|programmer)|"
+    r"\b(?:salesforce|dynamics\s*365|ms\s*dynamics|zoho|hubspot|odoo)\b.*(?:developer|engineer|consultant|architect))",
     re.I,
 )
 
@@ -285,15 +292,24 @@ def job_identity_tokens(job: dict) -> tuple[str, str, str]:
     return jid, best_url, key
 
 
-def analyze_experience(title: str, description: str) -> dict:
+def _is_candidate_title(title: str) -> bool:
+    return bool(
+        PAT_AI_TITLE.search(title)
+        or PAT_FS_TITLE.search(title)
+        or PAT_JAVA_LEAD_TITLE.search(title)
+        or PAT_CRM_TITLE.search(title)
+    )
+
+
+def analyze_experience(title: str, description: str, max_allowed: int = 4) -> dict:
     """
-    Extract realistic minimum required years of experience for <5 years filtering.
+    Extract realistic minimum required years of experience for experience-capped filtering.
     Unconditionally excludes executive/senior/principal/staff titles and any role
-    stating >=5 years required in the description.
+    requiring > max_allowed years in the description.
     """
     t = nfkc(title)
-    if PAT_EXEC_BLOCK.search(t) or re.search(r"\blead\b", t, re.I):
-        return {"min_years": 6, "exp_label": "Senior / Lead / Principal", "under_5_eligible": False, "verified_under_5": False}
+    if PAT_EXEC_BLOCK.search(t) or re.search(r"\blead\b", t, re.I) or (max_allowed <= 2 and re.search(r"\b(architect|manager)\b", t, re.I)):
+        return {"min_years": max(6, max_allowed + 2), "exp_label": "Senior / Lead / Principal", "under_cap": False, "verified_under_cap": False}
 
     d_clean = PAT_COMPANY_AGE.sub(" ", nfkc(description))
     text_blob = f"{t} {d_clean}"
@@ -315,16 +331,16 @@ def analyze_experience(title: str, description: str) -> dict:
     if candidates:
         highest_req = max(c[0] for c in candidates)
         lowest_req = min(c[0] for c in candidates)
-        if highest_req >= 5:
+        if highest_req > max_allowed:
             hit_label = next(c[1] for c in candidates if c[0] == highest_req)
-            return {"min_years": highest_req, "exp_label": hit_label, "under_5_eligible": False, "verified_under_5": False}
+            return {"min_years": highest_req, "exp_label": hit_label, "under_cap": False, "verified_under_cap": False}
         hit_label = next(c[1] for c in candidates if c[0] == lowest_req)
-        return {"min_years": lowest_req, "exp_label": hit_label, "under_5_eligible": True, "verified_under_5": True}
+        return {"min_years": lowest_req, "exp_label": hit_label, "under_cap": True, "verified_under_cap": True}
 
-    if PAT_JUNIOR_TITLE.search(t):
-        return {"min_years": 1, "exp_label": "Junior / Early Career", "under_5_eligible": True, "verified_under_5": True}
+    if PAT_JUNIOR_TITLE.search(t) or re.search(r"\b(intern|internship|trainee|research\s*assistant)\b", t, re.I):
+        return {"min_years": 0, "exp_label": "Junior / Entry-Level", "under_cap": True, "verified_under_cap": True}
 
-    return {"min_years": None, "exp_label": "Not specified (<5yr open)", "under_5_eligible": True, "verified_under_5": False}
+    return {"min_years": None, "exp_label": f"Not specified (<={max_allowed}yr open)", "under_cap": True, "verified_under_cap": False}
 
 
 # ---------------------------------------------------------------------------
@@ -410,7 +426,7 @@ def collect_from_ats() -> list[dict]:
                 dt = (j.get("updated_at") or "")[:10]
                 if not (t and u and PAT_UAE.search(f"{t} {loc}")):
                     continue
-                if not (PAT_AI_TITLE.search(t) or PAT_FS_TITLE.search(t) or PAT_JAVA_LEAD_TITLE.search(t)):
+                if not _is_candidate_title(t):
                     continue
                 desc = nfkc(BeautifulSoup(html.unescape(j.get("content", "")), "html.parser").get_text("\n", strip=True))
                 em, ph, wa = extract_contacts_from_text(desc)
@@ -443,7 +459,7 @@ def collect_from_ats() -> list[dict]:
                 loc = nfkc(j.get("location", ""))
                 u = clean_url(j.get("jobUrl", ""))
                 dt = (j.get("publishedAt") or "")[:10]
-                if t and u and PAT_UAE.search(f"{t} {loc}") and (PAT_AI_TITLE.search(t) or PAT_FS_TITLE.search(t) or PAT_JAVA_LEAD_TITLE.search(t)):
+                if t and u and PAT_UAE.search(f"{t} {loc}") and _is_candidate_title(t):
                     desc = nfkc(BeautifulSoup(
                         html.unescape(j.get("descriptionHtml", "") or j.get("descriptionPlain", "")),
                         "html.parser",
@@ -488,6 +504,10 @@ def collect_from_linkedin_guest() -> list[dict]:
         "Java Developer",
         "Tech Lead",
         "Senior Backend Developer",
+        "CRM Developer",
+        "Salesforce Developer",
+        "Junior AI Engineer",
+        "AI Intern",
     ]
     seen = {}
     for kw in keywords:
@@ -528,7 +548,7 @@ def collect_from_linkedin_guest() -> list[dict]:
                     jurl = f"https://www.linkedin.com/jobs/view/{jid}"
                     if not title or not is_valid_uae_record(title, loc, "", jurl, jurl):
                         continue
-                    if not (PAT_AI_TITLE.search(title) or PAT_FS_TITLE.search(title) or PAT_JAVA_LEAD_TITLE.search(title)):
+                    if not _is_candidate_title(title):
                         continue
                     seen[jid] = {
                         "id": jid,
@@ -567,11 +587,14 @@ def collect_from_jobspy(max_seconds: int = 210) -> list[dict]:
         ("indeed", "United Arab Emirates", "software engineer"),
         ("indeed", "United Arab Emirates", "java developer"),
         ("indeed", "United Arab Emirates", "tech lead"),
+        ("indeed", "United Arab Emirates", "CRM developer"),
+        ("indeed", "United Arab Emirates", "junior AI engineer"),
         ("bayt", "UAE", "AI engineer"),
         ("bayt", "UAE", "data scientist"),
         ("bayt", "UAE", "full stack developer"),
         ("bayt", "UAE", "software engineer"),
         ("bayt", "UAE", "java developer"),
+        ("bayt", "UAE", "CRM developer"),
     ]
     out = []
     t0 = time.time()
@@ -612,7 +635,7 @@ def collect_from_jobspy(max_seconds: int = 210) -> list[dict]:
                 durl = clean_url(row.get("job_url_direct", "")) or jurl
                 if not durl or not is_valid_uae_record(title, loc_s, desc, jurl, durl):
                     continue
-                if not (PAT_AI_TITLE.search(title) or PAT_FS_TITLE.search(title) or PAT_JAVA_LEAD_TITLE.search(title)):
+                if not _is_candidate_title(title):
                     continue
                 dt = nfkc(row.get("date_posted", ""))[:10]
                 if dt.lower() == "nan":
@@ -707,7 +730,9 @@ def matches_profile(job: dict, profile: dict) -> tuple[bool, int, str]:
     blob_tc = f"{title} {company}"
 
     if track == "ai_ml":
-        if PAT_AI_NOISE.search(blob_tc):
+        if PAT_AI_NOISE_CORE.search(blob_tc):
+            return False, 0, ""
+        if not profile.get("allow_intern") and PAT_AI_INTERN_NOISE.search(blob_tc):
             return False, 0, ""
         is_ai = bool(
             PAT_AI_TITLE.search(title)
@@ -729,24 +754,26 @@ def matches_profile(job: dict, profile: dict) -> tuple[bool, int, str]:
             is_auh = bool(PAT_ABU_DHABI.search(f"{title} {loc} {desc[:400]}"))
             return True, (1 if is_auh else 2), ("Abu Dhabi Priority" if is_auh else "Other UAE Emirate")
 
-        # Experience < 5 years profile
+        # Experience-capped profile (<5 yrs or Junior <=2 yrs)
         max_exp = profile.get("max_exp_years")
         if max_exp is not None:
-            exp_info = analyze_experience(title, desc)
+            exp_info = analyze_experience(title, desc, max_allowed=int(max_exp))
             job["exp_info"] = exp_info
-            if not exp_info["under_5_eligible"]:
+            if not exp_info["under_cap"]:
                 return False, 0, ""
-            return True, (1 if exp_info["verified_under_5"] else 2), exp_info["exp_label"]
+            return True, (1 if exp_info["verified_under_cap"] else 2), exp_info["exp_label"]
 
         return True, tier, "Core AI" if tier == 1 else "AI Product / Advisory"
 
     if track == "fullstack_swe":
         if PAT_FS_NOISE.search(blob_tc):
             return False, 0, ""
-        if not PAT_FS_TITLE.search(title):
+        is_crm = bool(profile.get("include_crm") and PAT_CRM_TITLE.search(title))
+        if not (PAT_FS_TITLE.search(title) or is_crm):
             return False, 0, ""
-        tier = 1 if PAT_FS_TIER1.search(title) else 2
-        return True, tier, "Full Stack / Frontend / Mobile" if tier == 1 else "Software Engineer / App Dev"
+        tier = 1 if (is_crm or PAT_FS_TIER1.search(title)) else 2
+        tag = "CRM / Software Dev Priority" if is_crm else ("Full Stack / Frontend / Mobile" if tier == 1 else "Software Engineer / App Dev")
+        return True, tier, tag
 
     if track == "tech_lead_java_backend":
         if PAT_JAVA_LEAD_NOISE.search(blob_tc):
@@ -771,9 +798,9 @@ def matches_profile(job: dict, profile: dict) -> tuple[bool, int, str]:
             return False, 0, ""
         max_exp = profile.get("max_exp_years")
         if max_exp is not None:
-            exp_info = analyze_experience(title, desc)
+            exp_info = analyze_experience(title, desc, max_allowed=int(max_exp))
             job["exp_info"] = exp_info
-            if not exp_info["under_5_eligible"]:
+            if not exp_info["under_cap"]:
                 return False, 0, ""
         pcity = (profile.get("priority_city") or "").strip().lower()
         if pcity:
@@ -899,8 +926,10 @@ def score_job(job: dict, tier: int, profile: dict) -> tuple:
         f"{job['title']} {job['location']}"
     ):
         s += 300
-    if profile.get("max_exp_years") is not None and (job.get("exp_info") or {}).get("verified_under_5"):
+    if profile.get("max_exp_years") is not None and (job.get("exp_info") or {}).get("verified_under_cap"):
         s += 250
+    if profile.get("include_crm") and PAT_CRM_TITLE.search(job.get("title", "")):
+        s += 200
     if job.get("phones") or job.get("whatsapp"):
         s += 95
     if job.get("emails"):
@@ -1057,11 +1086,21 @@ def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: l
         s2_title = f"Section 2: Dubai, Sharjah & Other UAE AI Roles ({len(sec2)})"
         hubs_title = "Direct UAE & Abu Dhabi AI Hubs Directory"
         hubs_rows = AUH_ECOSYSTEM_HUBS[:12]
+    elif profile.get("max_exp_years") is not None and int(profile.get("max_exp_years")) <= 2:
+        s1_title = f"Section 1 (Priority): Verified Junior / Entry-Level / Graduate / Intern AI Roles ({len(sec1)})"
+        s2_title = f"Section 2: Early-Career Open AI Roles (No 3+ Yr Gate Stated) ({len(sec2)})"
+        hubs_title = "Top UAE AI Labs & Talent Hubs Directory"
+        hubs_rows = AI_HUBS_DIRECTORY[:12]
     elif profile.get("max_exp_years") is not None:
         s1_title = f"Section 1 (Priority): Verified Under-5 Years / Junior / Early Career AI Roles ({len(sec1)})"
         s2_title = f"Section 2: General / Mid-Level AI Roles (No 5+ Yr Gate Stated) ({len(sec2)})"
         hubs_title = "Top UAE AI Labs & Talent Hubs Directory"
         hubs_rows = AI_HUBS_DIRECTORY[:12]
+    elif profile.get("track") == "fullstack_swe" and profile.get("include_crm"):
+        s1_title = f"Section 1 (Priority): CRM Developers (Salesforce/Dynamics/Zoho) & Full Stack ({len(sec1)})"
+        s2_title = f"Section 2: Software Developers & Software Engineers ({len(sec2)})"
+        hubs_title = "Top UAE Software & CRM Engineering Hubs"
+        hubs_rows = TECH_HUBS_DIRECTORY
     elif profile.get("track") == "fullstack_swe":
         s1_title = f"Section 1: Full Stack, Frontend & Mobile Developer Roles ({len(sec1)})"
         s2_title = f"Section 2: Software Engineers & Application Developers ({len(sec2)})"
