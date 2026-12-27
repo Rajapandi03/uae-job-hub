@@ -65,6 +65,7 @@ load_dotenv(os.path.join(ROOT_DIR, ".env"))
 
 STATE_BUCKET = "hourly-mailer-state"
 STATE_BLOB = "state_v1.json"
+PROFILES_BLOB = "profiles_v1.json"
 MAX_INITIAL_JOBS_PER_PROFILE = 25
 MAX_HOURLY_JOBS_PER_PROFILE = 50
 STATE_RETENTION_DAYS = 45
@@ -713,6 +714,25 @@ def matches_profile(job: dict, profile: dict) -> tuple[bool, int, str]:
         tier = 1 if PAT_FS_TIER1.search(title) else 2
         return True, tier, "Full Stack / Frontend / Mobile" if tier == 1 else "Software Engineer / App Dev"
 
+    if track == "custom":
+        inc_pat = profile.get("include_pattern") or ""
+        exc_pat = profile.get("exclude_pattern") or ""
+        if exc_pat and re.search(exc_pat, blob_tc, re.I):
+            return False, 0, ""
+        if inc_pat and not re.search(inc_pat, title, re.I):
+            return False, 0, ""
+        max_exp = profile.get("max_exp_years")
+        if max_exp is not None:
+            exp_info = analyze_experience(title, desc)
+            job["exp_info"] = exp_info
+            if not exp_info["under_5_eligible"]:
+                return False, 0, ""
+        pcity = (profile.get("priority_city") or "").strip().lower()
+        if pcity:
+            hit_city = pcity in f"{title} {loc}".lower()
+            return True, (1 if hit_city else 2), (profile.get("priority_city") + " Priority" if hit_city else "Other UAE")
+        return True, 1, profile.get("label", "Custom Role")
+
     return False, 0, ""
 
 
@@ -1257,7 +1277,18 @@ def send_pdf_email(
 # ---------------------------------------------------------------------------
 # Profile Loader & Orchestrator
 # ---------------------------------------------------------------------------
-def load_profiles() -> list[dict]:
+def load_profiles(sb=None) -> list[dict]:
+    """Load recipient profiles from private Supabase Storage first, then env var, then local file."""
+    if sb is not None:
+        try:
+            raw = sb.storage.from_(STATE_BUCKET).download(PROFILES_BLOB)
+            data = json.loads(raw.decode("utf-8"))
+            if isinstance(data, list) and data:
+                logger.info(f"Loaded {len(data)} profiles from Supabase Storage ({STATE_BUCKET}/{PROFILES_BLOB}).")
+                return data
+        except Exception:
+            pass
+
     raw_env = os.environ.get("EMAIL_PROFILES_JSON", "").strip()
     if raw_env:
         data = json.loads(raw_env)
@@ -1272,8 +1303,28 @@ def load_profiles() -> list[dict]:
         if isinstance(data, list):
             return data
     raise FileNotFoundError(
-        "Set EMAIL_PROFILES_JSON environment variable/secret or create email_profiles.local.json."
+        "No profiles found in Supabase Storage, EMAIL_PROFILES_JSON, or email_profiles.local.json."
     )
+
+
+def sync_local_profiles_to_supabase(sb):
+    """Upload gitignored email_profiles.local.json into private Supabase Storage bucket."""
+    local_path = os.path.join(ROOT_DIR, "email_profiles.local.json")
+    if not os.path.exists(local_path):
+        raise FileNotFoundError(f"Missing {local_path}")
+    with open(local_path, "rb") as f:
+        payload = f.read()
+    json.loads(payload.decode("utf-8"))  # validate JSON before upload
+    try:
+        sb.storage.create_bucket(STATE_BUCKET, options={"public": False})
+    except Exception:
+        pass
+    sb.storage.from_(STATE_BUCKET).upload(
+        PROFILES_BLOB,
+        payload,
+        file_options={"content-type": "application/json", "upsert": "true"},
+    )
+    logger.info(f"Uploaded {local_path} -> Supabase Storage {STATE_BUCKET}/{PROFILES_BLOB}.")
 
 
 def upsert_fresh_to_supabase(jobs: list[dict]):
@@ -1308,20 +1359,25 @@ def main():
     parser.add_argument("--dry", action="store_true", help="Generate PDFs only without emailing or updating sent state")
     parser.add_argument("--email", default="", help="Only process one matching recipient email")
     parser.add_argument("--skip-live-scrape", action="store_true", help="Use only Supabase + ATS (fast local test)")
+    parser.add_argument("--sync-profiles", action="store_true", help="Sync email_profiles.local.json to Supabase Storage and exit")
     args = parser.parse_args()
-
-    now_utc = datetime.now(timezone.utc)
-    profiles = load_profiles()
-    if args.email:
-        profiles = [p for p in profiles if p.get("email", "").lower() == args.email.lower()]
-        if not profiles:
-            raise SystemExit(f"No profile found matching --email {args.email}")
 
     supa_url = os.environ.get("SUPABASE_URL", "").strip()
     supa_key = os.environ.get("SUPABASE_SERVICE_KEY", "").strip()
     if not supa_url or not supa_key:
         raise EnvironmentError("SUPABASE_URL and SUPABASE_SERVICE_KEY must be set.")
     sb = create_client(supa_url, supa_key)
+
+    if args.sync_profiles:
+        sync_local_profiles_to_supabase(sb)
+        return
+
+    now_utc = datetime.now(timezone.utc)
+    profiles = load_profiles(sb)
+    if args.email:
+        profiles = [p for p in profiles if p.get("email", "").lower() == args.email.lower()]
+        if not profiles:
+            raise SystemExit(f"No profile found matching --email {args.email}")
 
     smtp_user = (os.environ.get("SMTP_USER") or os.environ.get("mail_id") or "").strip()
     smtp_pass = (os.environ.get("SMTP_PASS") or os.environ.get("app_password") or "").replace(" ", "").strip()
