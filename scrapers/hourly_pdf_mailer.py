@@ -51,11 +51,12 @@ from reportlab.platypus import (
 )
 from supabase import create_client
 
-from common import html_to_text, is_strict_uae_job, logger, normalize_job, upsert_jobs
+from common import html_to_text, is_relevant_tech_job, is_strict_uae_job, logger, normalize_job, upsert_jobs
 from uae_company_contacts import (
     AI_HUBS_DIRECTORY,
     AUH_ECOSYSTEM_HUBS,
     BA_BFSI_HUBS_DIRECTORY,
+    FITOUT_CIVIL_HUBS_DIRECTORY,
     TECH_HUBS_DIRECTORY,
     enrich_company_online,
     extract_contacts_from_text,
@@ -227,6 +228,38 @@ PAT_BA_DOMAIN_BONUS = re.compile(
     re.I,
 )
 
+PAT_CIVIL_QC_TITLE = re.compile(
+    r"(\b(?:qa[\s/\-]*qc|qc|quality\s*control|quality\s*assurance)\s*(?:engineer|inspector|controller|manager|lead|specialist|coordinator|officer|supervisor|technician)\b|"
+    r"\b(?:civil|fit[\s\-]*out|fitout|joinery|interior|architectural|material|id|mep|structural|finishing)\s*(?:qc|qa[\s/\-]*qc|quality|inspector)\b|"
+    r"\b(?:qa[\s/\-]*qc|qc|civil|fit[\s\-]*out|interior|construction|engineering|e&i)\s*document\s*controller\b|"
+    r"\b(?:fit[\s\-]*out|fitout|joinery|interior)\s*(?:coordinator|supervisor|project\s*engineer)\b|"
+    r"\bquality\s*controller\b|\bdocument\s*controller\b)",
+    re.I,
+)
+PAT_CIVIL_QC_TIER1 = re.compile(
+    r"\b(fit[\s\-]*out|fitout|joinery|interior|millwork|architectural|civil|material\s*inspector|"
+    r"finishing|snag|masonry|tiling|stone|gypsum|id\s*inspector|"
+    r"(?:qa[\s/\-]*qc|qc|quality\s*control).*(?:civil|fit[\s\-]*out|fitout|interior|joinery|construction|building)|"
+    r"(?:qa[\s/\-]*qc|construction|civil|fit[\s\-]*out)\s*document\s*controller)\b",
+    re.I,
+)
+PAT_CIVIL_QC_DOMAIN = re.compile(
+    r"\b(civil|fit[\s\-]*out|fitout|joinery|interior|millwork|architectural|construction|building|"
+    r"contractor|contracting|mep|boq|snag|ncr|concrete|finishing|villa|real\s*estate|site\s*quality)\b",
+    re.I,
+)
+PAT_CIVIL_QC_NOISE = re.compile(
+    r"\b(software|selenium|playwright|cypress|sdet|test\s*automation|manual\s*tester|"
+    r"app\s*testing|api\s*testing|cybersecurity|cloud|react|java\b|python|salesforce|"
+    r"credit\s*controller|financial\s*controller|cost\s*controller|inventory\s*controller|"
+    r"food\s*safety|haccp|hygiene|pest\s*control|restaurant|catering|chef|kitchen|barista|"
+    r"housekeeping|laundry|hotel|automotive|car\s*inspector|vehicle\s*inspector|air\s*traffic|"
+    r"nurse|doctor|pharmacist|clinical|medical|hr\s*(?:manager|executive)|recruiter|"
+    r"sales\s*(?:executive|representative|manager)|telemarketer|accountant|bank\s*teller|"
+    r"uae\s*national|emirati|security\s*guard|driver|cleaner)\b",
+    re.I,
+)
+
 PAT_COMPANY_AGE = re.compile(
     r"\b(?:company|firm|organization|we\s+have|established|founded|heritage|legacy|"
     r"for\s+over|more\s+than)\s+(?:over\s+)?\d+\s*\+?\s*(?:years?|yrs?)\b",
@@ -388,6 +421,7 @@ def _is_candidate_title(title: str) -> bool:
         or PAT_CRM_TITLE.search(title)
         or PAT_BA_CORE.search(title)
         or PAT_BA_ADJ.search(title)
+        or PAT_CIVIL_QC_TITLE.search(title)
     )
 
 
@@ -598,6 +632,12 @@ def collect_from_linkedin_guest() -> list[dict]:
         "Lead Business Analyst",
         "Senior Business Analyst",
         "Technical Business Analyst",
+        "Civil QC Inspector",
+        "QA QC Engineer Civil",
+        "Fit Out Quality Control",
+        "Joinery QC Inspector",
+        "Material Inspector",
+        "QA QC Document Controller",
     ]
     seen = {}
     for kw in keywords:
@@ -666,7 +706,7 @@ def collect_from_linkedin_guest() -> list[dict]:
     return list(seen.values())
 
 
-def collect_from_jobspy(max_seconds: int = 210) -> list[dict]:
+def collect_from_jobspy(max_seconds: int = 260) -> list[dict]:
     queries = [
         ("indeed", "United Arab Emirates", "AI engineer"),
         ("indeed", "United Arab Emirates", "machine learning"),
@@ -681,6 +721,11 @@ def collect_from_jobspy(max_seconds: int = 210) -> list[dict]:
         ("indeed", "United Arab Emirates", "junior AI engineer"),
         ("indeed", "United Arab Emirates", "senior business analyst"),
         ("indeed", "United Arab Emirates", "business analyst"),
+        ("indeed", "United Arab Emirates", "QA QC civil"),
+        ("indeed", "United Arab Emirates", "fit out inspector"),
+        ("indeed", "United Arab Emirates", "quality controller civil"),
+        ("indeed", "United Arab Emirates", "joinery QC"),
+        ("indeed", "United Arab Emirates", "QA QC document controller"),
         ("bayt", "UAE", "AI engineer"),
         ("bayt", "UAE", "data scientist"),
         ("bayt", "UAE", "full stack developer"),
@@ -688,6 +733,9 @@ def collect_from_jobspy(max_seconds: int = 210) -> list[dict]:
         ("bayt", "UAE", "java developer"),
         ("bayt", "UAE", "CRM developer"),
         ("bayt", "UAE", "business analyst"),
+        ("bayt", "UAE", "QA QC civil"),
+        ("bayt", "UAE", "fit out quality"),
+        ("bayt", "UAE", "document controller"),
     ]
     out = []
     t0 = time.time()
@@ -894,6 +942,25 @@ def matches_profile(job: dict, profile: dict) -> tuple[bool, int, str]:
         tag = "Lead / Senior / Technical BA" if tier == 1 else "BA / Product Owner / ERP Adjacent"
         return True, tier, tag
 
+    if track == "civil_fitout_qc":
+        if (
+            PAT_CIVIL_QC_NOISE.search(blob_tc)
+            or re.search(r"\b(selenium|playwright|cypress|sdet|software\s*testing|manual\s*testing|automation\s*testing|jira)\b", desc[:600], re.I)
+            or PAT_UAEN.search(title)
+            or PAT_UAEN.search(desc[:900])
+        ):
+            return False, 0, ""
+        if not PAT_CIVIL_QC_TITLE.search(title):
+            return False, 0, ""
+        # Require construction/fit-out/civil/engineering domain context for generic "Quality Controller" or "Document Controller"
+        if not re.search(r"\b(civil|fit[\s\-]*out|fitout|joinery|interior|architectural|material|mep|qa[\s/\-]*qc|construction)\b", title, re.I):
+            if not PAT_CIVIL_QC_DOMAIN.search(f"{company} {desc[:1200]}"):
+                return False, 0, ""
+        is_t1 = bool(PAT_CIVIL_QC_TIER1.search(f"{title} {company}") or re.search(r"\b(fit[\s\-]*out|fitout|joinery|interior|civil\s*qc|material\s*inspector|snag)\b", desc[:1000], re.I))
+        tier = 1 if is_t1 else 2
+        tag = "Civil / Fit-Out / Joinery / Material QC" if tier == 1 else "MEP / E&I / Construction QA-QC"
+        return True, tier, tag
+
     if track == "custom":
         inc_pat = profile.get("include_pattern") or ""
         exc_pat = profile.get("exclude_pattern") or ""
@@ -1036,6 +1103,8 @@ def score_job(job: dict, tier: int, profile: dict) -> tuple:
     if profile.get("include_crm") and PAT_CRM_TITLE.search(job.get("title", "")):
         s += 200
     if profile.get("track") == "lead_senior_ba" and PAT_BA_DOMAIN_BONUS.search(f"{job.get('title', '')} {job.get('description', '')[:1200]}"):
+        s += 200
+    if profile.get("track") == "civil_fitout_qc" and PAT_CIVIL_QC_TIER1.search(f"{job.get('title', '')} {job.get('company', '')} {job.get('description', '')[:800]}"):
         s += 200
     if job.get("phones") or job.get("whatsapp"):
         s += 95
@@ -1285,6 +1354,11 @@ def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: l
         s2_title = f"Section 2: Business Analyst, Product Owner & ERP Transformation Roles ({len(sec2)})"
         hubs_title = "UAE Insurance, Healthcare & BFSI Business Analysis Hubs Directory"
         hubs_rows = BA_BFSI_HUBS_DIRECTORY
+    elif profile.get("track") == "civil_fitout_qc":
+        s1_title = f"Section 1 (Priority): Civil, Fit-Out, Joinery, Architectural & Material QA-QC / Doc Controller ({len(sec1)})"
+        s2_title = f"Section 2: MEP, E&I & Construction Site QA-QC / Document Controller ({len(sec2)})"
+        hubs_title = "Top UAE Fit-Out, Joinery & Civil Contracting HR Directory"
+        hubs_rows = FITOUT_CIVIL_HUBS_DIRECTORY
     elif profile.get("track") == "custom":
         s1_title = f"Section 1 (Priority): {profile.get('label', 'Target Roles')} ({len(sec1)})"
         s2_title = f"Section 2: Additional Matching Roles ({len(sec2)})"
@@ -1627,6 +1701,8 @@ def upsert_fresh_to_supabase(jobs: list[dict]):
     for j in jobs:
         if j.get("source") == "supabase":
             continue
+        if not is_relevant_tech_job(j["title"], j.get("description", "")):
+            continue
         item = normalize_job(
             title=j["title"],
             company=j["company"],
@@ -1698,7 +1774,7 @@ def main():
 
     raw_pool = collect_from_supabase(sb) + collect_from_ats()
     if not args.skip_live_scrape:
-        live_jobs = collect_from_linkedin_guest() + collect_from_jobspy(max_seconds=210)
+        live_jobs = collect_from_linkedin_guest() + collect_from_jobspy(max_seconds=260)
         if not args.dry:
             upsert_fresh_to_supabase(live_jobs)
         raw_pool.extend(live_jobs)
