@@ -14,7 +14,7 @@ import sys
 import requests
 from bs4 import BeautifulSoup
 
-from common import is_relevant_tech_job, is_strict_uae_job, logger, normalize_job, upsert_jobs
+from common import html_to_text, is_relevant_tech_job, is_strict_uae_job, logger, normalize_job, upsert_jobs
 
 UAE_LOC_RE = re.compile(
     r"\b(uae|united\s*arab\s*emirates|dubai|abu\s*dhabi|sharjah|ajman|"
@@ -41,9 +41,7 @@ SMARTRECRUITERS_BOARDS = [
 
 
 def _clean_html(raw_html: str) -> str:
-    if not raw_html:
-        return ""
-    return BeautifulSoup(html.unescape(raw_html), "html.parser").get_text("\n", strip=True)
+    return html_to_text(raw_html)
 
 
 def _fetch_greenhouse(company: str, slug: str) -> list[dict]:

@@ -42,16 +42,18 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import (
+    CondPageBreak,
     HRFlowable,
     PageBreak,
     Paragraph,
     SimpleDocTemplate,
+    Spacer,
     Table,
     TableStyle,
 )
 from supabase import create_client
 
-from common import is_strict_uae_job, logger, normalize_job, upsert_jobs
+from common import html_to_text, is_strict_uae_job, logger, normalize_job, upsert_jobs
 from uae_company_contacts import (
     AI_HUBS_DIRECTORY,
     AUH_ECOSYSTEM_HUBS,
@@ -250,6 +252,61 @@ PAT_EXEC_BLOCK = re.compile(
 
 def nfkc(val: str) -> str:
     return unicodedata.normalize("NFKC", str(val or "")).strip()
+
+
+_WINANSI_TRANS = str.maketrans({
+    "\u2014": " -- ", "\u2013": "-", "\u2012": "-",
+    "\u2018": "'", "\u2019": "'", "\u201a": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"',
+    "\u2022": "-", "\u25cf": "-", "\u25aa": "-", "\u25ab": "-", "\u25cb": "-",
+    "\u25a0": "-", "\u25a1": "-", "\u25c6": "-", "\u25ba": "->", "\u25b8": "-",
+    "\u2026": "...", "\u00a0": " ", "\u200b": "", "\u200c": "", "\u200d": "",
+    "\ufeff": "", "\u2192": "->", "\u2190": "<-", "\u2265": ">=", "\u2264": "<=",
+})
+_PAT_NONLATIN_SCRIPT = re.compile(r"[\u3000-\u9fff\uac00-\ud7af\u0600-\u06ff\uf900-\ufaff\uff00-\uffef]")
+
+
+def _is_winansi_char(ch: str) -> bool:
+    code = ord(ch)
+    if 0x20 <= code <= 0x7E or ch in "\r\n\t":
+        return True
+    if 0xA0 <= code <= 0xFF:
+        return True
+    try:
+        ch.encode("cp1252")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def _pdf_safe_str(val: str) -> str:
+    """Strip CJK/emoji/non-WinAnsi glyphs so Helvetica never renders black tofu squares."""
+    if not val:
+        return ""
+    s = html_unescape(nfkc(val)).translate(_WINANSI_TRANS)
+    out_lines = []
+    for orig_ln in s.splitlines():
+        nonlatin_cnt = len(_PAT_NONLATIN_SCRIPT.findall(orig_ln))
+        cleaned = "".join(ch if _is_winansi_char(ch) else " " for ch in orig_ln)
+        cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", cleaned)
+        cleaned = re.sub(r"[ \t]+", " ", cleaned).strip()
+        if nonlatin_cnt >= 4:
+            latin_chars = len(re.findall(r"[A-Za-z0-9]", cleaned))
+            if nonlatin_cnt > latin_chars:
+                continue
+        cleaned = re.sub(r"^[,;:|/]+\s*(?=\S)", "", cleaned).strip()
+        cleaned = re.sub(r"^-\s*[,;:|]+\s*", "- ", cleaned).strip()
+        cleaned = re.sub(r"\s*[,;:]\s*([,;:])", r"\1", cleaned).strip()
+        if not cleaned:
+            if out_lines and out_lines[-1] != "":
+                out_lines.append("")
+            continue
+        if re.fullmatch(r"[,.;:!?\-\–—|/\\()\[\]{}\s]{1,6}", cleaned):
+            continue
+        out_lines.append(cleaned)
+    while out_lines and out_lines[-1] == "":
+        out_lines.pop()
+    return "\n".join(out_lines)
 
 
 def norm_comp(company: str) -> str:
@@ -463,7 +520,7 @@ def collect_from_ats() -> list[dict]:
                     continue
                 if not _is_candidate_title(t):
                     continue
-                desc = nfkc(BeautifulSoup(html.unescape(j.get("content", "")), "html.parser").get_text("\n", strip=True))
+                desc = nfkc(html_to_text(j.get("content", "")))
                 em, ph, wa = extract_contacts_from_text(desc)
                 out.append({
                     "id": str(j.get("id", "")),
@@ -495,10 +552,7 @@ def collect_from_ats() -> list[dict]:
                 u = clean_url(j.get("jobUrl", ""))
                 dt = (j.get("publishedAt") or "")[:10]
                 if t and u and PAT_UAE.search(f"{t} {loc}") and _is_candidate_title(t):
-                    desc = nfkc(BeautifulSoup(
-                        html.unescape(j.get("descriptionHtml", "") or j.get("descriptionPlain", "")),
-                        "html.parser",
-                    ).get_text("\n", strip=True))
+                    desc = nfkc(html_to_text(j.get("descriptionHtml", "") or j.get("descriptionPlain", "")))
                     em, ph, wa = extract_contacts_from_text(desc)
                     out.append({
                         "id": str(j.get("id", "")),
@@ -893,7 +947,7 @@ def verify_and_enrich_job(job: dict, company_cache: dict, online_lookup_budget: 
                     soup = BeautifulSoup(r.text, "html.parser")
                     de = soup.select_one(".show-more-less-html__markup, .description__text")
                     if de:
-                        dn = nfkc(de.get_text("\n", strip=True))
+                        dn = nfkc(html_to_text(de.decode_contents()))
                         if len(dn) > len(job.get("description", "")):
                             job["description"] = dn
                     rec_el = soup.select_one(".message-the-recruiter__content h3, .base-main-card__title")
@@ -1075,8 +1129,7 @@ def mark_sent(jobs: list[dict], pstate: dict, stamp: str):
 def _xml_clean(val: str) -> str:
     if not val:
         return ""
-    s = html_unescape(nfkc(val))
-    return escape(re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", s))
+    return escape(_pdf_safe_str(val).replace("\n", " "))
 
 
 def _link_tag(url: str, label: str = "") -> str:
@@ -1086,26 +1139,88 @@ def _link_tag(url: str, label: str = "") -> str:
     return f"<link href='{escape(u)}' color='#2563EB'><u>{_xml_clean(label or u)}</u></link>"
 
 
-def _fmt_desc(desc: str) -> str:
+def _stitch_broken_lines(raw_lines: list[str]) -> list[str]:
+    """Rejoin single-word/punctuation wraps from earlier HTML scrapes while keeping bullets & headings."""
+    out = []
+    for ln in raw_lines:
+        if not ln:
+            if out and out[-1] != "":
+                out.append("")
+            continue
+        if not out or out[-1] == "":
+            out.append(ln)
+            continue
+        prev = out[-1]
+        is_bullet = bool(re.match(r"^[-*]\s+", ln))
+        no_space_punct = bool(re.match(r"^[,.;:!?\)\]]", ln))
+        if no_space_punct:
+            out[-1] = prev + ln
+            continue
+        if not is_bullet and (
+            prev in ("(", "[", "&", "/")
+            or prev.endswith(("(", "[", "/", " &", ","))
+            or ln in ("&", "/", "-", ")")
+            or (ln[:1].islower() and not prev.endswith((".", "!", "?", ":")))
+        ):
+            joiner = "" if prev.endswith(("(", "[")) else " "
+            out[-1] = prev + joiner + ln
+            continue
+        out.append(ln)
+    while out and out[-1] == "":
+        out.pop()
+    return out
+
+
+def _fmt_desc_blocks(desc: str, desc_st: ParagraphStyle, hdr_st: ParagraphStyle) -> list[Paragraph]:
+    """Return flowable Paragraph chunks so ReportLab splits pages cleanly instead of leaving half-blank pages."""
     if not desc:
-        return "<i>Full description hosted on employer/portal link — open Apply Link above.</i>"
-    d = html_unescape(nfkc(desc)).replace(r"\*", "*").replace(r"\-", "-").replace(r"\&", "&")
+        return [Paragraph("<b>Job Description:</b> <i>Full description hosted on employer/portal link -- open Apply Link above.</i>", desc_st)]
+    d = _pdf_safe_str(desc).replace(r"\*", "*").replace(r"\-", "-").replace(r"\&", "&")
     d = re.sub(r"\n?\s*Show more\s*\n?\s*Show less\s*$", "", d, flags=re.I)
     d = re.sub(r"\n?\s*Show more\s*$", "", d, flags=re.I)
-    d = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", d)
-    lines, prev = [], False
-    for raw_ln in d.splitlines():
-        ln = raw_ln.strip()
+    stitched = _stitch_broken_lines([ln.strip() for ln in d.splitlines()])
+
+    capped, total_chars, truncated = [], 0, False
+    for ln in stitched:
         if not ln:
-            if not prev:
-                lines.append("")
-            prev = True
+            if capped and capped[-1] != "":
+                capped.append("")
             continue
-        prev = False
-        esc_ln = escape(ln)
-        esc_ln = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", esc_ln).replace("**", "")
-        lines.append(esc_ln)
-    return "<br/>".join(lines[:90])
+        if len(capped) >= 65 or (total_chars + len(ln) > 3600 and len(capped) >= 10):
+            truncated = True
+            break
+        capped.append(ln)
+        total_chars += len(ln)
+    if truncated:
+        capped.append("__TRUNCATED__")
+
+    # Group lines into paragraph blocks (break on blank lines or every 5 lines max for smooth page flow)
+    blocks, cur = [], []
+    for ln in capped:
+        if ln == "":
+            if cur:
+                blocks.append(cur)
+                cur = []
+        else:
+            cur.append(ln)
+            if len(cur) >= 5:
+                blocks.append(cur)
+                cur = []
+    if cur:
+        blocks.append(cur)
+
+    flowables = [Paragraph("<b>Job Description:</b>", hdr_st)]
+    for b_idx, blk in enumerate(blocks):
+        rendered_lines = []
+        for ln in blk:
+            if ln == "__TRUNCATED__":
+                rendered_lines.append("<i>... (Full description available on Apply Link above)</i>")
+            else:
+                esc_ln = escape(ln)
+                esc_ln = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", esc_ln).replace("**", "")
+                rendered_lines.append(esc_ln)
+        flowables.append(Paragraph("<br/>".join(rendered_lines), desc_st))
+    return flowables
 
 
 def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: list[dict], now_utc: datetime) -> int:
@@ -1115,12 +1230,13 @@ def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: l
     ist_str = now_utc.astimezone(IST_TZ).strftime("%H:%M IST")
 
     styles = getSampleStyleSheet()
-    title_st = ParagraphStyle("T", parent=styles["Heading1"], fontSize=13.5, leading=17, textColor=colors.HexColor("#0F172A"), spaceAfter=4)
+    title_st = ParagraphStyle("T", parent=styles["Heading1"], fontSize=13.5, leading=17, textColor=colors.HexColor("#0F172A"), spaceAfter=4, keepWithNext=True)
     sub_st = ParagraphStyle("S", parent=styles["Normal"], fontSize=8.1, leading=11.2, textColor=colors.HexColor("#334155"), spaceAfter=6)
-    sec_st = ParagraphStyle("H", parent=styles["Heading2"], fontSize=11.0, leading=13.8, textColor=colors.HexColor("#1E3A8A"), spaceBefore=5, spaceAfter=4)
-    jt_st = ParagraphStyle("JT", parent=styles["Heading3"], fontSize=9.8, leading=12.4, textColor=colors.HexColor("#0F172A"), spaceBefore=5, spaceAfter=2)
-    meta_st = ParagraphStyle("M", parent=styles["Normal"], fontSize=7.8, leading=10.4, textColor=colors.HexColor("#334155"), spaceAfter=3)
-    desc_st = ParagraphStyle("D", parent=styles["Normal"], fontSize=7.8, leading=10.6, textColor=colors.HexColor("#1E293B"), spaceAfter=5)
+    sec_st = ParagraphStyle("H", parent=styles["Heading2"], fontSize=11.0, leading=13.8, textColor=colors.HexColor("#1E3A8A"), spaceBefore=6, spaceAfter=4, keepWithNext=True)
+    jt_st = ParagraphStyle("JT", parent=styles["Heading3"], fontSize=9.8, leading=12.4, textColor=colors.HexColor("#0F172A"), spaceBefore=5, spaceAfter=2, keepWithNext=True)
+    meta_st = ParagraphStyle("M", parent=styles["Normal"], fontSize=7.8, leading=10.4, textColor=colors.HexColor("#334155"), spaceAfter=3, keepWithNext=True)
+    desc_hdr_st = ParagraphStyle("DH", parent=styles["Normal"], fontSize=7.8, leading=10.4, textColor=colors.HexColor("#0F172A"), spaceAfter=1, keepWithNext=True)
+    desc_st = ParagraphStyle("D", parent=styles["Normal"], fontSize=7.8, leading=10.6, textColor=colors.HexColor("#1E293B"), spaceAfter=2.5)
     th_st = ParagraphStyle("TH", parent=styles["Normal"], fontSize=6.8, leading=8.4, textColor=colors.white, fontName="Helvetica-Bold")
     cell_st = ParagraphStyle("C", parent=styles["Normal"], fontSize=6.5, leading=8.1, textColor=colors.HexColor("#0F172A"))
 
@@ -1260,7 +1376,8 @@ def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: l
     def render_section(heading: str, rows: list[dict], hdr_hex: str):
         if not rows:
             return
-        story.append(PageBreak())
+        story.append(Spacer(1, 5 * mm))
+        story.append(CondPageBreak(55 * mm))
         story.append(Paragraph(heading, sec_st))
         tbl_rows = [[
             Paragraph("#", th_st),
@@ -1304,9 +1421,10 @@ def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: l
             ("BOTTOMPADDING", (0, 0), (-1, -1), 2.2),
         ]))
         story.append(t)
-        story.append(PageBreak())
+        story.append(Spacer(1, 5 * mm))
+        story.append(CondPageBreak(35 * mm))
 
-        story.append(Paragraph(f"{heading} — Full Job Details, Contacts &amp; Descriptions", sec_st))
+        story.append(Paragraph(f"{heading} -- Full Job Details, Contacts &amp; Descriptions", sec_st))
         for idx, j in enumerate(rows, 1):
             story.append(Paragraph(f"{idx}. {_xml_clean(j['title'])}", jt_st))
             meta = [
@@ -1339,14 +1457,15 @@ def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: l
             if j.get("url") and clean_url(j["url"]) != clean_url(j["apply_url"]):
                 meta.append(f"<b>Alternate Link:</b> {_link_tag(j['url'])}")
             story.append(Paragraph("<br/>".join(meta), meta_st))
-            story.append(Paragraph(f"<b>Job Description:</b><br/>{_fmt_desc(j.get('description', ''))}", desc_st))
+            story.extend(_fmt_desc_blocks(j.get("description", ""), desc_st, desc_hdr_st))
             story.append(HRFlowable(width="100%", thickness=0.4, color=colors.HexColor("#E2E8F0"), spaceBefore=2, spaceAfter=4))
 
     render_section(s1_title, sec1, "#1E3A8A")
     render_section(s2_title, sec2, "#334155")
 
     if hubs_rows:
-        story.append(PageBreak())
+        story.append(Spacer(1, 5 * mm))
+        story.append(CondPageBreak(55 * mm))
         story.append(Paragraph(hubs_title, sec_st))
         hrows = [[
             Paragraph("Organization", th_st),

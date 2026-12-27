@@ -47,6 +47,49 @@ def clean_string(val: str) -> str:
     return s
 
 
+def html_to_text(raw_html: str) -> str:
+    """Convert HTML job descriptions into clean text without breaking inline tags onto separate lines."""
+    if not raw_html:
+        return ""
+    import html as _html
+    from bs4 import BeautifulSoup
+
+    s = _html.unescape(str(raw_html))
+    if "&lt;" in s:
+        s = _html.unescape(s)
+    soup = BeautifulSoup(s, "html.parser")
+    for bad in soup(["script", "style", "noscript"]):
+        bad.decompose()
+    for br in soup.find_all("br"):
+        br.replace_with("\n")
+    for li in soup.find_all("li"):
+        li.insert_before("\n- ")
+        li.append("\n")
+    for tag in soup.find_all(
+        ["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "section", "article", "blockquote", "pre"]
+    ):
+        tag.insert_before("\n")
+        tag.append("\n")
+    txt = soup.get_text(" ")
+    txt = re.sub(r"[ \t]+", " ", txt)
+    txt = re.sub(r" *\n *", "\n", txt)
+    txt = re.sub(r"\n-\s*\n+", "\n- ", txt)
+    txt = re.sub(r"\(\s+", "(", txt)
+    txt = re.sub(r"\s+([,.;:!?\)])", r"\1", txt)
+    txt = re.sub(r"\n{3,}", "\n\n", txt)
+    return txt.strip()
+
+
+def _truncate_word(text: str, limit: int = 6500) -> str:
+    if not text or len(text) <= limit:
+        return text
+    cut = text[:limit]
+    sp = cut.rfind(" ")
+    if sp > limit - 250:
+        cut = cut[:sp]
+    return cut.rstrip(" ,;:-") + "..."
+
+
 def clean_location(loc_raw: str) -> str:
     """Clean location strings and fix redundant duplicates like 'Dubai, United Arab Emirates, United Arab Emirates'."""
     loc = clean_string(loc_raw)
@@ -394,7 +437,7 @@ def normalize_job(
     loc = clean_location(location)
     u = clean_string(url)
     app_u = clean_string(apply_url) if apply_url else u
-    desc = clean_string(description)[:5000] if description else None
+    desc = _truncate_word(clean_string(description), 6500) if description else None
     
     return {
         "job_hash":    make_job_hash(t, c, loc),
