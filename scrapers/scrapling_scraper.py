@@ -74,6 +74,7 @@ def scrape_naukrigulf() -> list[dict]:
     except Exception:
         fetcher = None
 
+    consecutive_fails = 0
     for term in search_terms:
         try:
             url = f"https://www.naukrigulf.com/jobs-in-uae?searchQuery={term}&sort=date"
@@ -96,7 +97,6 @@ def scrape_naukrigulf() -> list[dict]:
                 except Exception as e:
                     logger.debug(f"    Direct HTTP error: {e}")
 
-            # Fallback: DuckDuckGo search if direct site fetch is blocked/timed out
             cards_found = False
             if html_content:
                 from bs4 import BeautifulSoup
@@ -104,6 +104,7 @@ def scrape_naukrigulf() -> list[dict]:
                 cards = soup.select(".srp-tuple, article.tuple, .tuple, .job-tuple")
                 if cards:
                     cards_found = True
+                    consecutive_fails = 0
                     logger.info(f"    -> {len(cards)} direct cards found")
                     for card in cards:
                         try:
@@ -141,7 +142,13 @@ def scrape_naukrigulf() -> list[dict]:
                         except Exception:
                             continue
 
-            time.sleep(random.uniform(1, 2))
+            if not cards_found:
+                consecutive_fails += 1
+                if consecutive_fails >= 3:
+                    logger.warning("  Naukrigulf blocked/timed out 3 consecutive times; skipping remaining queries cleanly.")
+                    break
+
+            time.sleep(random.uniform(0.5, 1.0))
 
         except Exception as e:
             logger.error(f"  Naukrigulf error for '{term}': {e}")
@@ -183,6 +190,7 @@ def scrape_gulftalent() -> list[dict]:
     except Exception:
         fetcher = None
 
+    consecutive_fails = 0
     for term in search_terms:
         try:
             url = f"https://www.gulftalent.com/uae/jobs/s/{term}"
@@ -212,6 +220,7 @@ def scrape_gulftalent() -> list[dict]:
                 cards = soup.select(".job-listing, .result-item, .job-card, tr.job-row")
                 if cards:
                     cards_found = True
+                    consecutive_fails = 0
                     logger.info(f"    -> {len(cards)} direct cards found")
                     for card in cards:
                         try:
@@ -249,7 +258,13 @@ def scrape_gulftalent() -> list[dict]:
                         except Exception:
                             continue
 
-            time.sleep(random.uniform(1, 2))
+            if not cards_found:
+                consecutive_fails += 1
+                if consecutive_fails >= 3:
+                    logger.warning("  GulfTalent blocked/returned 0 cards 3 consecutive times; skipping remaining queries cleanly.")
+                    break
+
+            time.sleep(random.uniform(0.5, 1.0))
 
         except Exception as e:
             logger.error(f"  GulfTalent error for '{term}': {e}")

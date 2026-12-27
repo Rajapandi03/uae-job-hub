@@ -55,8 +55,8 @@ def main():
     except Exception as e:
         logger.error(f"Scrapling phase failed: {e}")
 
-    # Phase 3: Career Pages (ScrapeGraphAI) - only if GEMINI_API_KEY is set
-    logger.info("\n>>> Phase 3: Career Pages (ScrapeGraphAI)")
+    # Phase 3: Direct Company Career Pages (Public ATS APIs: Greenhouse, Lever, SmartRecruiters)
+    logger.info("\n>>> Phase 3: Direct Career Pages (Public ATS APIs)")
     try:
         from career_pages import run as run_careers
         counts = run_careers(dry_run=DRY_RUN)
@@ -64,11 +64,11 @@ def main():
     except Exception as e:
         logger.error(f"Career pages phase failed: {e}")
 
-    # Delete old jobs (>3 days)
+    # Delete old jobs (>7 days)
     if not DRY_RUN:
-        logger.info("\n>>> Deleting old jobs (>3 days)")
+        logger.info("\n>>> Deleting old jobs (>7 days)")
         try:
-            deactivate_stale_jobs(days=3)
+            deactivate_stale_jobs(days=7)
         except Exception as e:
             logger.error(f"Old job cleanup failed: {e}")
             

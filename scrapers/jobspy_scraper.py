@@ -18,12 +18,33 @@ from common import normalize_job, upsert_jobs, logger, is_relevant_tech_job, is_
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-SEARCH_TERMS = [
-    # --- AI & Automation (Primary Focus) ---
+CORE_TERMS = [
+    # Broad umbrella queries guaranteeing full IT, AI, Product, Finance, HR, Sales, Engineering & Healthcare coverage every run
     "AI engineer",
-    "generative AI engineer",
     "machine learning engineer",
     "data scientist",
+    "software engineer",
+    "full stack developer",
+    "backend developer",
+    "frontend developer",
+    "DevOps engineer",
+    "cybersecurity",
+    "data analyst",
+    "business analyst",
+    "product manager",
+    "QA engineer",
+    "accountant",
+    "HR",
+    "sales executive",
+    "digital marketing",
+    "civil engineer",
+    "supply chain",
+    "registered nurse",
+]
+
+SEARCH_TERMS = CORE_TERMS + [
+    # --- AI & Automation Specialized ---
+    "generative AI engineer",
     "LLM engineer",
     "computer vision engineer",
     "MLOps engineer",
@@ -34,30 +55,22 @@ SEARCH_TERMS = [
     "AI specialist",
     "prompt engineer",
     "RAG engineer",
-    # --- Software, Cloud, Data, Support & Enterprise IT (High-Volume UAE Roles) ---
-    "software engineer",
+    # --- Software, Cloud, Data, Support & Enterprise IT ---
     "senior software engineer",
-    "full stack developer",
-    "DevOps engineer",
     "cloud engineer",
     "cloud architect",
-    "backend developer",
-    "frontend developer",
     "python developer",
     "java developer",
     ".net developer",
     "react developer",
     "flutter developer",
     "mobile developer",
-    "QA engineer",
     "test automation engineer",
-    "cybersecurity engineer",
     "cybersecurity analyst",
     "network engineer",
     "system administrator",
     "IT support engineer",
     "IT specialist",
-    "data analyst",
     "Power BI developer",
     "SAP consultant",
     "Oracle developer",
@@ -67,12 +80,8 @@ SEARCH_TERMS = [
     "scrum master",
     "tech lead",
     "solutions architect",
-    # --- Product & Business Analysis ---
-    "business analyst",
-    "product manager",
     "product owner",
-    # --- High-Demand UAE Non-IT Roles ---
-    "accountant",
+    # --- High-Demand UAE Non-IT Specialized ---
     "senior accountant",
     "accounts payable",
     "financial analyst",
@@ -84,22 +93,17 @@ SEARCH_TERMS = [
     "office administrator",
     "customer service",
     "receptionist",
-    "sales executive",
     "business development manager",
     "real estate agent",
     "store manager",
-    "digital marketing",
     "graphic designer",
-    "supply chain",
     "logistics coordinator",
     "procurement officer",
     "warehouse supervisor",
-    "civil engineer",
     "MEP engineer",
     "quantity surveyor",
     "safety officer",
     "facilities manager",
-    "registered nurse",
     "pharmacist",
     "operations manager",
     "hotel manager",
@@ -108,7 +112,7 @@ SEARCH_TERMS = [
 
 NON_IT_TERMS = {
     "accountant", "senior accountant", "accounts payable", "financial analyst", "auditor",
-    "HR manager", "HR executive", "recruiter", "document controller", "office administrator",
+    "HR", "HR manager", "HR executive", "recruiter", "document controller", "office administrator",
     "customer service", "receptionist", "sales executive", "business development manager",
     "real estate agent", "store manager", "digital marketing", "graphic designer",
     "supply chain", "logistics coordinator", "procurement officer", "warehouse supervisor",
@@ -118,15 +122,15 @@ NON_IT_TERMS = {
 }
 
 LOCATIONS = [
-    "UAE", "Dubai", "Abu Dhabi", "Sharjah"
+    "UAE", "Dubai", "Abu Dhabi"
 ]
 
 # Sites supported by JobSpy for UAE ('google' removed as it returns 0 UAE jobs and slows runs)
 SITES = ["indeed", "linkedin", "bayt"]
 
-HOURS_OLD = 72          # jobs posted in the last 3 days (matches 3-day DB cleanup)
+HOURS_OLD = 96          # jobs posted in the last 4 days (pairs cleanly with 7-day DB retention)
 RESULTS_PER_QUERY = 25  # per site per search term for higher IT & Non-IT volume
-MAX_RUNTIME_SECONDS = 42 * 60  # graceful stop at 42m so cleanup & resources always finish before 60m limit
+MAX_RUNTIME_SECONDS = 40 * 60  # graceful stop at 40m so Phase 2-4 always finish before 60m limit
 
 
 # ---------------------------------------------------------------------------
@@ -255,18 +259,31 @@ def scrape_combo(search_term: str, location: str) -> list[dict]:
 # Main entry point
 # ---------------------------------------------------------------------------
 def run(dry_run: bool = False) -> dict:
-    """Run all JobSpy scrapes with incremental upserts and a 42-min graceful time guard."""
+    """Run core umbrella queries + rotating specialized wave within the 40-min time budget."""
     start_time = time.time()
     all_jobs = []
     pending_upsert = []
     seen_hashes = set()
     total_upserted = 0
 
-    for term in SEARCH_TERMS:
+    # Every run starts with CORE_TERMS across all categories, then executes 1 of 3 specialized waves
+    specialized = [t for t in SEARCH_TERMS if t not in CORE_TERMS]
+    wave_idx = datetime.now(timezone.utc).hour % 3
+    wave_terms = [t for idx, t in enumerate(specialized) if idx % 3 == wave_idx]
+    active_terms = CORE_TERMS + wave_terms
+    logger.info(f"JobSpy plan: {len(CORE_TERMS)} core terms + {len(wave_terms)} wave-{wave_idx} terms = {len(active_terms)} queries")
+
+    for term in active_terms:
         if time.time() - start_time >= MAX_RUNTIME_SECONDS:
-            logger.warning("Reached 42-minute time guard; stopping JobSpy loop gracefully so cleanup can run.")
+            logger.warning("Reached 40-minute time guard; stopping JobSpy loop gracefully so cleanup can run.")
             break
-        target_locs = ["UAE", "Dubai"] if term in NON_IT_TERMS else LOCATIONS
+        # Core terms query whole UAE directly (fastest broad sweep); specialized waves cover UAE & Dubai
+        if term in CORE_TERMS:
+            target_locs = ["UAE"]
+        elif term in NON_IT_TERMS:
+            target_locs = ["UAE", "Dubai"]
+        else:
+            target_locs = LOCATIONS
         for loc in target_locs:
             if time.time() - start_time >= MAX_RUNTIME_SECONDS:
                 break
@@ -283,10 +300,8 @@ def run(dry_run: bool = False) -> dict:
                 logger.info(f"  Incremental flush: {total_upserted} jobs upserted so far.")
                 pending_upsert.clear()
 
-            # Polite delay: 1-2 seconds between queries
-            delay = random.uniform(1, 2)
-            logger.info(f"  Sleeping {delay:.1f}s...")
-            time.sleep(delay)
+            # Polite delay: 0.6-1.2 seconds between queries
+            time.sleep(random.uniform(0.6, 1.2))
 
     # Flush remaining jobs
     if not dry_run and pending_upsert:
