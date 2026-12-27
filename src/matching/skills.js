@@ -280,11 +280,70 @@ export const FINANCE_SKILLS = {
   'treasury': 'Treasury Management'
 }
 
+// ── ENGINEERING, SALES, LOGISTICS, HEALTHCARE & UAE WORKPLACE SKILLS ─────────
+export const GENERAL_UAE_SKILLS = {
+  'autocad': 'AutoCAD',
+  'revit': 'Revit / BIM',
+  'bim': 'Revit / BIM',
+  'qa/qc': 'QA/QC',
+  'quality control': 'Quality Control',
+  'quality assurance': 'Quality Assurance',
+  'iso 9001': 'ISO 9001',
+  'civil engineering': 'Civil Engineering',
+  'structural engineering': 'Structural Engineering',
+  'mep': 'MEP Engineering',
+  'hvac': 'HVAC',
+  'fit out': 'Interior Fit-Out',
+  'fit-out': 'Interior Fit-Out',
+  'quantity surveying': 'Quantity Surveying',
+  'nebosh': 'NEBOSH / HSE',
+  'hse': 'HSE / Safety',
+  'inspection': 'Inspection & Compliance',
+  'construction management': 'Construction Management',
+  'project management': 'Project Management',
+  'pmp': 'PMP',
+  'sales': 'Sales',
+  'b2b sales': 'B2B Sales',
+  'business development': 'Business Development',
+  'account management': 'Account Management',
+  'real estate': 'Real Estate',
+  'rera': 'RERA Compliance',
+  'crm': 'CRM',
+  'salesforce': 'Salesforce',
+  'digital marketing': 'Digital Marketing',
+  'seo': 'SEO',
+  'social media': 'Social Media Marketing',
+  'google ads': 'Google Ads',
+  'content writing': 'Content Writing',
+  'graphic design': 'Graphic Design',
+  'supply chain': 'Supply Chain',
+  'logistics': 'Logistics',
+  'procurement': 'Procurement',
+  'inventory management': 'Inventory Management',
+  'warehouse management': 'Warehouse Management',
+  'freight': 'Freight & Shipping',
+  'sap': 'SAP',
+  'erp': 'ERP',
+  'customer service': 'Customer Service',
+  'hospitality': 'Hospitality Management',
+  'healthcare': 'Healthcare',
+  'nursing': 'Nursing',
+  'dha': 'DHA License',
+  'haad': 'DOH / HAAD License',
+  'moh': 'MOH License',
+  'pharmacy': 'Pharmacy',
+  'microsoft excel': 'MS Excel',
+  'excel': 'MS Excel',
+  'ms office': 'MS Office',
+  'powerpoint': 'MS PowerPoint',
+}
+
 // Full aliases map combining all known domains
 export const SKILL_ALIASES = {
   ...TECH_SKILLS,
   ...HR_SKILLS,
   ...FINANCE_SKILLS,
+  ...GENERAL_UAE_SKILLS,
 }
 
 // Sets of skill names for quick categorization
@@ -326,6 +385,11 @@ const COMPILED_FINANCE_REGEX = Object.entries(FINANCE_SKILLS).map(([alias, canon
 }))
 
 const COMPILED_ALL_REGEX = Object.entries(SKILL_ALIASES).map(([alias, canonical]) => ({
+  canonical,
+  regex: buildPhraseRegex(alias)
+}))
+
+const COMPILED_GENERAL_REGEX = Object.entries(GENERAL_UAE_SKILLS).map(([alias, canonical]) => ({
   canonical,
   regex: buildPhraseRegex(alias)
 }))
@@ -404,6 +468,17 @@ export function extractCandidateSkills(text, domain = null) {
 
   if (foundTech.size > 0) {
     return Array.from(foundTech)
+  }
+
+  // 4. General UAE domains (Civil/MEP, Sales, Marketing, Logistics, Healthcare, Admin)
+  const foundGeneral = new Set()
+  for (const { canonical, regex } of COMPILED_GENERAL_REGEX) {
+    if (regex.test(text)) {
+      foundGeneral.add(canonical)
+    }
+  }
+  if (foundGeneral.size > 0) {
+    return Array.from(foundGeneral)
   }
 
   // Fallback to all skills
