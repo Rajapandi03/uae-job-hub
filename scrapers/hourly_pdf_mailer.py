@@ -54,6 +54,7 @@ from common import is_strict_uae_job, logger, normalize_job, upsert_jobs
 from uae_company_contacts import (
     AI_HUBS_DIRECTORY,
     AUH_ECOSYSTEM_HUBS,
+    BA_BFSI_HUBS_DIRECTORY,
     TECH_HUBS_DIRECTORY,
     enrich_company_online,
     extract_contacts_from_text,
@@ -194,6 +195,37 @@ PAT_JAVA_LEAD_NOISE = re.compile(
     re.I,
 )
 
+PAT_BA_CORE = re.compile(
+    r"\b((?:lead|senior|sr\.?|principal|staff|it|technical|data|business\s*systems?|systems?|functional|process|digital|enterprise|insurance|financial|banking|erp)?\s*"
+    r"(?:business\s*analyst|business\s*data\s*analyst|technical\s*data\s*business\s*analyst|"
+    r"business\s*systems?\s*analyst|systems?\s*analyst|functional\s*analyst|process\s*analyst|"
+    r"integration\s*(?:senior\s*)?analyst|product\s*(?:owner\s*[/\-]\s*)?business\s*analyst)|"
+    r"business\s*analyst\s*(?:lead|manager|consultant))\b",
+    re.I,
+)
+PAT_BA_ADJ = re.compile(
+    r"\b(product\s*owner|functional\s*(?:lead|consultant).*(?:erp|oracle|sap|dynamics|insurance|banking|healthcare)|"
+    r"senior\s*(?:business\s*intelligence|data|bi|reporting)\s*(?:analyst|lead)|"
+    r"solutions?\s*(?:analyst|architect).*(?:insurance|healthcare|banking|erp|data|integration)|"
+    r"scrum\s*master\s*/\s*ba|business\s*solutions?\s*(?:partner|analyst|lead))\b",
+    re.I,
+)
+PAT_BA_NOISE = re.compile(
+    r"\b(junior|jr\.?|intern|internship|trainee|graduate|fresher|entry[\s\-]*level|"
+    r"business\s*development|sales\s*executive|account\s*manager|marketing\s*analyst|seo\b|"
+    r"procurement|buyer|hr\s*analyst|payroll|civil|mechanical|electrical|nurse|pharmacist|teacher|driver|chef|"
+    r"cybersecurity|networking|data\s*center|data\s*entry)\b",
+    re.I,
+)
+PAT_UAEN = re.compile(
+    r"\b(uae\s*national|uaen|emirati|emiratization|emiratisation|khulasat\s*al\s*qaid|family\s*book)\b",
+    re.I,
+)
+PAT_BA_DOMAIN_BONUS = re.compile(
+    r"\b(insurance|healthcare|health\s*care|banking|bfsi|fintech|axa|aig|erp|databricks|oracle|etl|tableau|agile|scrum|brd|frd)\b",
+    re.I,
+)
+
 PAT_COMPANY_AGE = re.compile(
     r"\b(?:company|firm|organization|we\s+have|established|founded|heritage|legacy|"
     r"for\s+over|more\s+than)\s+(?:over\s+)?\d+\s*\+?\s*(?:years?|yrs?)\b",
@@ -298,6 +330,8 @@ def _is_candidate_title(title: str) -> bool:
         or PAT_FS_TITLE.search(title)
         or PAT_JAVA_LEAD_TITLE.search(title)
         or PAT_CRM_TITLE.search(title)
+        or PAT_BA_CORE.search(title)
+        or PAT_BA_ADJ.search(title)
     )
 
 
@@ -508,6 +542,9 @@ def collect_from_linkedin_guest() -> list[dict]:
         "Salesforce Developer",
         "Junior AI Engineer",
         "AI Intern",
+        "Lead Business Analyst",
+        "Senior Business Analyst",
+        "Technical Business Analyst",
     ]
     seen = {}
     for kw in keywords:
@@ -589,12 +626,15 @@ def collect_from_jobspy(max_seconds: int = 210) -> list[dict]:
         ("indeed", "United Arab Emirates", "tech lead"),
         ("indeed", "United Arab Emirates", "CRM developer"),
         ("indeed", "United Arab Emirates", "junior AI engineer"),
+        ("indeed", "United Arab Emirates", "senior business analyst"),
+        ("indeed", "United Arab Emirates", "business analyst"),
         ("bayt", "UAE", "AI engineer"),
         ("bayt", "UAE", "data scientist"),
         ("bayt", "UAE", "full stack developer"),
         ("bayt", "UAE", "software engineer"),
         ("bayt", "UAE", "java developer"),
         ("bayt", "UAE", "CRM developer"),
+        ("bayt", "UAE", "business analyst"),
     ]
     out = []
     t0 = time.time()
@@ -789,6 +829,18 @@ def matches_profile(job: dict, profile: dict) -> tuple[bool, int, str]:
         tier = 1 if (PAT_JAVA_LEAD_TIER1.search(title) or desc_java) else 2
         return True, tier, "Tech Lead / Java Backend Priority" if tier == 1 else "Senior Backend / Lead Systems"
 
+    if track == "lead_senior_ba":
+        if PAT_BA_NOISE.search(blob_tc) or PAT_UAEN.search(title) or PAT_UAEN.search(desc[:900]):
+            return False, 0, ""
+        is_core = bool(PAT_BA_CORE.search(title))
+        is_adj = bool(PAT_BA_ADJ.search(title))
+        if not (is_core or is_adj):
+            return False, 0, ""
+        has_senior_signal = bool(re.search(r"\b(lead|senior|sr\.?|principal|staff|it|technical|data|systems?|integration|insurance|banking|erp|healthcare)\b", title, re.I))
+        tier = 1 if (is_core and has_senior_signal) else (1 if is_core and PAT_BA_DOMAIN_BONUS.search(desc[:1200]) else 2)
+        tag = "Lead / Senior / Technical BA" if tier == 1 else "BA / Product Owner / ERP Adjacent"
+        return True, tier, tag
+
     if track == "custom":
         inc_pat = profile.get("include_pattern") or ""
         exc_pat = profile.get("exclude_pattern") or ""
@@ -929,6 +981,8 @@ def score_job(job: dict, tier: int, profile: dict) -> tuple:
     if profile.get("max_exp_years") is not None and (job.get("exp_info") or {}).get("verified_under_cap"):
         s += 250
     if profile.get("include_crm") and PAT_CRM_TITLE.search(job.get("title", "")):
+        s += 200
+    if profile.get("track") == "lead_senior_ba" and PAT_BA_DOMAIN_BONUS.search(f"{job.get('title', '')} {job.get('description', '')[:1200]}"):
         s += 200
     if job.get("phones") or job.get("whatsapp"):
         s += 95
@@ -1111,6 +1165,11 @@ def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: l
         s2_title = f"Section 2: Senior Backend, Principal & Distributed Systems Roles ({len(sec2)})"
         hubs_title = "Top UAE Software & Backend Engineering Hubs"
         hubs_rows = TECH_HUBS_DIRECTORY
+    elif profile.get("track") == "lead_senior_ba":
+        s1_title = f"Section 1 (Priority): Lead & Senior Business Analyst / BFSI / Insurance / Healthcare / Technical Data BA ({len(sec1)})"
+        s2_title = f"Section 2: Business Analyst, Product Owner & ERP Transformation Roles ({len(sec2)})"
+        hubs_title = "UAE Insurance, Healthcare & BFSI Business Analysis Hubs Directory"
+        hubs_rows = BA_BFSI_HUBS_DIRECTORY
     elif profile.get("track") == "custom":
         s1_title = f"Section 1 (Priority): {profile.get('label', 'Target Roles')} ({len(sec1)})"
         s2_title = f"Section 2: Additional Matching Roles ({len(sec2)})"
