@@ -1,12 +1,12 @@
-name: Hourly Profile PDF Job Mailer
+name: UAE JobHub 4-Hour PDF Job Mailer
 
 on:
   repository_dispatch:
-    # Piggybacks on the reliable :01 UTC hourly webhook that triggers Scrape UAE Jobs
+    # Piggybacks on the reliable :01 UTC hourly webhook, gated below to run every 4 hours (00, 04, 08, 12, 16, 20 UTC)
     types: [scrape_jobs, hourly_mail]
   schedule:
-    # Low-frequency fallback only (GitHub hourly crons often drop on free repos); primary trigger is :01 UTC repository_dispatch
-    - cron: '30 */6 * * *'
+    # Backup 4-hour schedule at :15 UTC (only runs if no run succeeded in the past 3.2 hours)
+    - cron: '15 0,4,8,12,16,20 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -22,7 +22,35 @@ permissions:
   contents: read
 
 jobs:
+  schedule-gate:
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+      min_gap: ${{ steps.check.outputs.min_gap }}
+    steps:
+      - name: Enforce 4-hour cadence on automated dispatches
+        id: check
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event.action }}" = "hourly_mail" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            echo "min_gap=0" >> "$GITHUB_OUTPUT"
+            echo "Manual or direct dispatch -> running immediately."
+            exit 0
+          fi
+          H=$((10#$(date -u +%H)))
+          if [ "${{ github.event_name }}" = "repository_dispatch" ] && [ $((H % 4)) -ne 0 ]; then
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "min_gap=3.2" >> "$GITHUB_OUTPUT"
+            echo "UTC hour $H is outside the 4-hour slots (00, 04, 08, 12, 16, 20 UTC). Skipping."
+            exit 0
+          fi
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+          echo "min_gap=3.2" >> "$GITHUB_OUTPUT"
+          echo "UTC hour $H matches 4-hour window -> proceeding."
+
   hourly-mailer:
+    needs: schedule-gate
+    if: needs.schedule-gate.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -40,7 +68,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r scrapers/requirements.txt
 
-      - name: Run hourly profile scraper and PDF mailer
+      - name: Run 4-hour profile scraper and PDF mailer
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
@@ -52,9 +80,9 @@ jobs:
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             python hourly_pdf_mailer.py --dry
           else
-            python hourly_pdf_mailer.py
+            python hourly_pdf_mailer.py --min-gap-hours "${{ needs.schedule-gate.outputs.min_gap }}"
           fi
 
       - name: Report completion
         if: always()
-        run: echo "Hourly PDF mailer finished at $(date -u +'%Y-%m-%d %H:%M:%S UTC')"
+        run: echo "4-hour PDF mailer finished at $(date -u +'%Y-%m-%d %H:%M:%S UTC')"

@@ -1655,6 +1655,7 @@ def main():
     parser.add_argument("--email", default="", help="Only process one matching recipient email")
     parser.add_argument("--skip-live-scrape", action="store_true", help="Use only Supabase + ATS (fast local test)")
     parser.add_argument("--sync-profiles", action="store_true", help="Sync email_profiles.local.json to Supabase Storage and exit")
+    parser.add_argument("--min-gap-hours", type=float, default=0.0, help="Skip run if last successful state update was fewer than N hours ago")
     args = parser.parse_args()
 
     supa_url = os.environ.get("SUPABASE_URL", "").strip()
@@ -1668,6 +1669,20 @@ def main():
         return
 
     now_utc = datetime.now(timezone.utc)
+    state = load_state(sb)
+    if args.min_gap_hours > 0 and not args.dry and state.get("last_run_utc"):
+        try:
+            last_dt = datetime.fromisoformat(state["last_run_utc"].replace("Z", "+00:00"))
+            elapsed_h = (now_utc - last_dt).total_seconds() / 3600.0
+            if elapsed_h < args.min_gap_hours:
+                logger.info(
+                    f"Skipping automated run: last email batch ran {elapsed_h:.2f}h ago "
+                    f"(< --min-gap-hours {args.min_gap_hours:.1f}h)."
+                )
+                return
+        except Exception as e:
+            logger.warning(f"Ignoring invalid last_run_utc timestamp ({e}); proceeding.")
+
     profiles = load_profiles(sb)
     if args.email:
         profiles = [p for p in profiles if p.get("email", "").lower() == args.email.lower()]
@@ -1679,7 +1694,6 @@ def main():
     if not args.dry and (not smtp_user or not smtp_pass):
         raise EnvironmentError("SMTP_USER/mail_id and SMTP_PASS/app_password are required unless --dry is set.")
 
-    state = load_state(sb)
     company_cache = state.setdefault("company_cache", {})
 
     raw_pool = collect_from_supabase(sb) + collect_from_ats()
