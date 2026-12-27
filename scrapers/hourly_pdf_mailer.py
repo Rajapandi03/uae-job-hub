@@ -42,12 +42,10 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import (
-    CondPageBreak,
     HRFlowable,
     PageBreak,
     Paragraph,
     SimpleDocTemplate,
-    Spacer,
     Table,
     TableStyle,
 )
@@ -1186,7 +1184,7 @@ def _fmt_desc_blocks(desc: str, desc_st: ParagraphStyle, hdr_st: ParagraphStyle)
             if capped and capped[-1] != "":
                 capped.append("")
             continue
-        if len(capped) >= 65 or (total_chars + len(ln) > 3600 and len(capped) >= 10):
+        if len(capped) >= 90 or (total_chars + len(ln) > 6000 and len(capped) >= 15):
             truncated = True
             break
         capped.append(ln)
@@ -1376,8 +1374,7 @@ def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: l
     def render_section(heading: str, rows: list[dict], hdr_hex: str):
         if not rows:
             return
-        story.append(Spacer(1, 5 * mm))
-        story.append(CondPageBreak(55 * mm))
+        story.append(PageBreak())
         story.append(Paragraph(heading, sec_st))
         tbl_rows = [[
             Paragraph("#", th_st),
@@ -1421,8 +1418,7 @@ def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: l
             ("BOTTOMPADDING", (0, 0), (-1, -1), 2.2),
         ]))
         story.append(t)
-        story.append(Spacer(1, 5 * mm))
-        story.append(CondPageBreak(35 * mm))
+        story.append(PageBreak())
 
         story.append(Paragraph(f"{heading} -- Full Job Details, Contacts &amp; Descriptions", sec_st))
         for idx, j in enumerate(rows, 1):
@@ -1464,8 +1460,7 @@ def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: l
     render_section(s2_title, sec2, "#334155")
 
     if hubs_rows:
-        story.append(Spacer(1, 5 * mm))
-        story.append(CondPageBreak(55 * mm))
+        story.append(PageBreak())
         story.append(Paragraph(hubs_title, sec_st))
         hrows = [[
             Paragraph("Organization", th_st),
