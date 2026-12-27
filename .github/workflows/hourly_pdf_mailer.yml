@@ -2,8 +2,8 @@ name: Hourly Profile PDF Job Mailer
 
 on:
   schedule:
-    # Runs 24/7 every 1 hour on the hour (UTC)
-    - cron: '0 * * * *'
+    # Runs 24/7 every 1 hour on the hour in IST (:30 UTC / :00 IST / :30 GST)
+    - cron: '30 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
