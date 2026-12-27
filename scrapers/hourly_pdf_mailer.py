@@ -159,6 +159,34 @@ PAT_FS_NOISE = re.compile(
     re.I,
 )
 
+PAT_JAVA_LEAD_TITLE = re.compile(
+    r"(\bjava\b|\bspring\s*boot\b|\bj2ee\b|\bjvm\b|\btech\s*lead\b|\btechnical\s*lead\b|"
+    r"\blead\s*(?:software|backend|java|engineering|platform|application|developer)\b|"
+    r"\bprincipal\s*(?:software|backend|java|engineer|developer)\b|"
+    r"\bstaff\s*(?:software|backend|java|engineer)\b|"
+    r"\b(?:java|backend|software|solutions)\s*architect\b|"
+    r"\bengineering\s*manager\b|"
+    r"\b(?:senior|sr\.?)\s*(?:backend|java|software\s*engineer|software\s*developer)\b|"
+    r"\bdistributed\s*systems\b|\bmicroservices\b)",
+    re.I,
+)
+PAT_JAVA_LEAD_TIER1 = re.compile(
+    r"(\bjava\b|\bspring\s*boot\b|\bj2ee\b|\btech\s*lead\b|\btechnical\s*lead\b|"
+    r"\blead\s*(?:software|backend|java|engineering|platform|developer)\b|"
+    r"\bprincipal\s*(?:software|backend|java|engineer)\b|\bjava\s*architect\b|"
+    r"\bbackend\s*architect\b|\bengineering\s*manager\b)",
+    re.I,
+)
+PAT_JAVA_LEAD_NOISE = re.compile(
+    r"\b(intern|internship|working\s*student|fresh\s*graduate|fresher|junior|jr\.?|"
+    r"front[\s\-]*end|frontend|react\.?js|angular|vue\.?js|wordpress|shopify|webflow|"
+    r"ui/ux|ux\s*designer|graphic\s*designer|mobile\s*app|flutter|react\s*native|"
+    r"ios\s*developer|android\s*developer|manual\s*tester|qa\s*engineer|test\s*automation|"
+    r"sdet\b|power\s*bi|tableau|sales|marketing|recruiter|hr\b|civil|mechanical|electrical|"
+    r"accountant|nurse|driver|cleaner|teacher|uae\s*national|support\s*specialist)\b",
+    re.I,
+)
+
 PAT_COMPANY_AGE = re.compile(
     r"\b(?:company|firm|organization|we\s+have|established|founded|heritage|legacy|"
     r"for\s+over|more\s+than)\s+(?:over\s+)?\d+\s*\+?\s*(?:years?|yrs?)\b",
@@ -382,7 +410,7 @@ def collect_from_ats() -> list[dict]:
                 dt = (j.get("updated_at") or "")[:10]
                 if not (t and u and PAT_UAE.search(f"{t} {loc}")):
                     continue
-                if not (PAT_AI_TITLE.search(t) or PAT_FS_TITLE.search(t)):
+                if not (PAT_AI_TITLE.search(t) or PAT_FS_TITLE.search(t) or PAT_JAVA_LEAD_TITLE.search(t)):
                     continue
                 desc = nfkc(BeautifulSoup(html.unescape(j.get("content", "")), "html.parser").get_text("\n", strip=True))
                 em, ph, wa = extract_contacts_from_text(desc)
@@ -415,7 +443,7 @@ def collect_from_ats() -> list[dict]:
                 loc = nfkc(j.get("location", ""))
                 u = clean_url(j.get("jobUrl", ""))
                 dt = (j.get("publishedAt") or "")[:10]
-                if t and u and PAT_UAE.search(f"{t} {loc}") and (PAT_AI_TITLE.search(t) or PAT_FS_TITLE.search(t)):
+                if t and u and PAT_UAE.search(f"{t} {loc}") and (PAT_AI_TITLE.search(t) or PAT_FS_TITLE.search(t) or PAT_JAVA_LEAD_TITLE.search(t)):
                     desc = nfkc(BeautifulSoup(
                         html.unescape(j.get("descriptionHtml", "") or j.get("descriptionPlain", "")),
                         "html.parser",
@@ -457,6 +485,9 @@ def collect_from_linkedin_guest() -> list[dict]:
         "Frontend Developer",
         "Software Engineer",
         "Software Developer",
+        "Java Developer",
+        "Tech Lead",
+        "Senior Backend Developer",
     ]
     seen = {}
     for kw in keywords:
@@ -497,7 +528,7 @@ def collect_from_linkedin_guest() -> list[dict]:
                     jurl = f"https://www.linkedin.com/jobs/view/{jid}"
                     if not title or not is_valid_uae_record(title, loc, "", jurl, jurl):
                         continue
-                    if not (PAT_AI_TITLE.search(title) or PAT_FS_TITLE.search(title)):
+                    if not (PAT_AI_TITLE.search(title) or PAT_FS_TITLE.search(title) or PAT_JAVA_LEAD_TITLE.search(title)):
                         continue
                     seen[jid] = {
                         "id": jid,
@@ -534,10 +565,13 @@ def collect_from_jobspy(max_seconds: int = 210) -> list[dict]:
         ("indeed", "United Arab Emirates", "full stack developer"),
         ("indeed", "United Arab Emirates", "frontend developer"),
         ("indeed", "United Arab Emirates", "software engineer"),
+        ("indeed", "United Arab Emirates", "java developer"),
+        ("indeed", "United Arab Emirates", "tech lead"),
         ("bayt", "UAE", "AI engineer"),
         ("bayt", "UAE", "data scientist"),
         ("bayt", "UAE", "full stack developer"),
         ("bayt", "UAE", "software engineer"),
+        ("bayt", "UAE", "java developer"),
     ]
     out = []
     t0 = time.time()
@@ -578,7 +612,7 @@ def collect_from_jobspy(max_seconds: int = 210) -> list[dict]:
                 durl = clean_url(row.get("job_url_direct", "")) or jurl
                 if not durl or not is_valid_uae_record(title, loc_s, desc, jurl, durl):
                     continue
-                if not (PAT_AI_TITLE.search(title) or PAT_FS_TITLE.search(title)):
+                if not (PAT_AI_TITLE.search(title) or PAT_FS_TITLE.search(title) or PAT_JAVA_LEAD_TITLE.search(title)):
                     continue
                 dt = nfkc(row.get("date_posted", ""))[:10]
                 if dt.lower() == "nan":
@@ -713,6 +747,20 @@ def matches_profile(job: dict, profile: dict) -> tuple[bool, int, str]:
             return False, 0, ""
         tier = 1 if PAT_FS_TIER1.search(title) else 2
         return True, tier, "Full Stack / Frontend / Mobile" if tier == 1 else "Software Engineer / App Dev"
+
+    if track == "tech_lead_java_backend":
+        if PAT_JAVA_LEAD_NOISE.search(blob_tc):
+            return False, 0, ""
+        if not PAT_JAVA_LEAD_TITLE.search(title):
+            return False, 0, ""
+        desc_java = bool(re.search(r"\b(java|spring\s*boot|j2ee|jvm|microservices|hibernate|kafka)\b", desc, re.I))
+        # Plain Senior Software Engineer (without lead/java/backend in title) only matches if JD explicitly mentions Java/Spring/Microservices
+        if re.search(r"\b(?:senior|sr\.?)\s*software\s*(?:engineer|developer)\b", title, re.I) and not (
+            PAT_JAVA_LEAD_TIER1.search(title) or re.search(r"\bbackend\b", title, re.I) or desc_java
+        ):
+            return False, 0, ""
+        tier = 1 if (PAT_JAVA_LEAD_TIER1.search(title) or desc_java) else 2
+        return True, tier, "Tech Lead / Java Backend Priority" if tier == 1 else "Senior Backend / Lead Systems"
 
     if track == "custom":
         inc_pat = profile.get("include_pattern") or ""
@@ -1018,6 +1066,16 @@ def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: l
         s1_title = f"Section 1: Full Stack, Frontend & Mobile Developer Roles ({len(sec1)})"
         s2_title = f"Section 2: Software Engineers & Application Developers ({len(sec2)})"
         hubs_title = "Top UAE Software & Full Stack Engineering Hubs"
+        hubs_rows = TECH_HUBS_DIRECTORY
+    elif profile.get("track") == "tech_lead_java_backend":
+        s1_title = f"Section 1 (Priority): Tech Lead, Senior Java & Spring Boot Backend Roles ({len(sec1)})"
+        s2_title = f"Section 2: Senior Backend, Principal & Distributed Systems Roles ({len(sec2)})"
+        hubs_title = "Top UAE Software & Backend Engineering Hubs"
+        hubs_rows = TECH_HUBS_DIRECTORY
+    elif profile.get("track") == "custom":
+        s1_title = f"Section 1 (Priority): {profile.get('label', 'Target Roles')} ({len(sec1)})"
+        s2_title = f"Section 2: Additional Matching Roles ({len(sec2)})"
+        hubs_title = "Top UAE Tech & AI Employers Directory"
         hubs_rows = TECH_HUBS_DIRECTORY
     else:
         s1_title = f"Section 1: Core AI Engineering, GenAI, LLM, ML & Data Science ({len(sec1)})"
