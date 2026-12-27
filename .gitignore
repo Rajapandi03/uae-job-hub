@@ -11,3 +11,5 @@ extract_*.py
 summary_content.txt
 build_err.txt
 tmp_clear_db.py
+email_profiles.local.json
+hourly_pdfs/

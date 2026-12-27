@@ -1,0 +1,1422 @@
+"""
+hourly_pdf_mailer.py - 24/7 Cloud Profile-Based UAE Hourly Job Scraper, Contact Enricher,
+PDF Generator, and Gmail SMTP Mailer.
+
+Reads recipient profile routing from EMAIL_PROFILES_JSON env var (GitHub Secret)
+or local gitignored email_profiles.local.json. Never stores secrets or personal
+recipient data in source code.
+
+Usage:
+    python hourly_pdf_mailer.py --dry          # Scrape, enrich & build PDFs locally without emailing
+    python hourly_pdf_mailer.py                # Full hourly run + send emails + persist state
+    python hourly_pdf_mailer.py --email x@y    # Test/run only one configured email profile
+"""
+
+import argparse
+import html
+import json
+import os
+import re
+import smtplib
+import ssl
+import sys
+import time
+import unicodedata
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from email.mime.application import MIMEApplication
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from html import unescape as html_unescape
+from urllib.parse import parse_qs, unquote, urlparse
+from xml.sax.saxutils import escape
+
+import requests
+from bs4 import BeautifulSoup
+from dotenv import load_dotenv
+from jobspy import scrape_jobs
+from pypdf import PdfReader
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.platypus import (
+    HRFlowable,
+    PageBreak,
+    Paragraph,
+    SimpleDocTemplate,
+    Table,
+    TableStyle,
+)
+from supabase import create_client
+
+from common import is_strict_uae_job, logger, normalize_job, upsert_jobs
+from uae_company_contacts import (
+    AI_HUBS_DIRECTORY,
+    AUH_ECOSYSTEM_HUBS,
+    TECH_HUBS_DIRECTORY,
+    enrich_company_online,
+    extract_contacts_from_text,
+    lookup_company_contacts,
+)
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+load_dotenv(os.path.join(ROOT_DIR, ".env"))
+
+STATE_BUCKET = "hourly-mailer-state"
+STATE_BLOB = "state_v1.json"
+MAX_INITIAL_JOBS_PER_PROFILE = 25
+MAX_HOURLY_JOBS_PER_PROFILE = 50
+STATE_RETENTION_DAYS = 45
+GST_TZ = timezone(timedelta(hours=4), name="GST")
+IST_TZ = timezone(timedelta(hours=5, minutes=30), name="IST")
+
+HTTP_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+# ---------------------------------------------------------------------------
+# Classification & Experience Patterns
+# ---------------------------------------------------------------------------
+PAT_NON_UAE = re.compile(
+    r"\b(qatar|doha|saudi|riyadh|jeddah|neom|dammam|khobar|oman|muscat|kuwait|bahrain|manama|"
+    r"egypt|cairo|jordan|amman|india|bengaluru|bangalore|mumbai|delhi|hyderabad|pakistan|karachi|"
+    r"lahore|uk|london|usa|united states|new york|philippines|manila|south africa|angola|morocco|"
+    r"mauritius|malaysia|kuala\s*lumpur|hong\s*kong|indonesia|jakarta|singapore|thailand|bangkok|"
+    r"vietnam|taiwan|china|japan|tokyo|korea|seoul|kenya|nigeria|lagos|nairobi|ghana|canada|"
+    r"toronto|germany|berlin|munich|france|paris|spain|madrid|ireland|dublin|australia|sydney)\b",
+    re.I,
+)
+PAT_UAE = re.compile(
+    r"\b(uae|united\s*arab\s*emirates|dubai|abu\s*dhabi|sharjah|ajman|ras\s*al[\s\-]?khaimah|"
+    r"fujairah|umm\s*al[\s\-]?quwain|al\s*ain|difc|adgm|masdar\s*city|dubai\s*internet\s*city|"
+    r"dubai\s*silicon\s*oasis|business\s*bay)\b",
+    re.I,
+)
+PAT_ABU_DHABI = re.compile(
+    r"\b(abu\s*dhabi|al\s*ain|masdar\s*city|adgm|al\s*maryah|al\s*reem|yas\s*island|"
+    r"saadiyat|khalifa\s*city|mussafah|ruwais|kizad)\b",
+    re.I,
+)
+
+PAT_AI_TITLE = re.compile(
+    r"\b(ai|artificial\s*intelligence|machine\s*learning|ml\s*engineer|mlops|llmops|"
+    r"deep\s*learning|genai|generative\s*ai|llm|large\s*language|agentic|nlp|"
+    r"natural\s*language|computer\s*vision|ocr|rag|prompt\s*engineer|data\s*scientist|"
+    r"robotics|voice\s*ai|copilot|ai\s*trainer|ai\s*evaluator|applied\s*ai|ai\s*agent|"
+    r"ai\s*architect|ai\s*developer|ai\s*engineer|ai\s*solutions|ai\s*specialist)\b",
+    re.I,
+)
+PAT_AI_TIER2 = re.compile(
+    r"(product\s*(?:manager|owner|designer).*ai|vp[\s,]*ai|ai\s*value\s*delivery|"
+    r"solution\s*advisor|security\s*engineer.*ai|ai\s*trainer|ai\s*evaluator|"
+    r"ai\s*governance|ai\s*policy|ai\s*adoption|ai\s*consult|faculty.*ai|ai\s*product)",
+    re.I,
+)
+PAT_AI_NOISE = re.compile(
+    r"\b(intern|internship|working\s*student|sales\s*(?:executive|representative|manager)|"
+    r"marketing\s*(?:executive|coordinator)|recruiter|hr\b|accountant|civil\s*engineer|"
+    r"mechanical\s*engineer|electrical\s*engineer|nurse|pharmacist|driver|cleaner|chef|"
+    r"kids\s*robotics|teacher|receptionist|customer\s*service|tutor|air\s*traffic|"
+    r"office\s*assistant|office\s*boy|uae\s*national|graphic\s*designer|video\s*editor|"
+    r"food\s*delivery\s*ai\s*response)\b",
+    re.I,
+)
+
+PAT_FS_TITLE = re.compile(
+    r"(full[\s\-]*stack|fullstack|front[\s\-]*end|frontend|"
+    r"software\s*(?:developer|engineer|engineering)|"
+    r"web\s*(?:developer|engineer|designer|development|application\s*developer)|"
+    r"\breact(?:\.?js)?\b|\bangular(?:\.?js)?\b|\bvue(?:\.?js|js)?\b|\bnext(?:\.?js|js)?\b|"
+    r"\bnode(?:\.?js|js)?\b|\btypescript\b|\bjavascript\b|\bmern\b|\bmean\b|"
+    r"ui[\s\/\-]*(?:ux\s*)?(?:developer|engineer)|flutter\s*(?:developer|engineer)|"
+    r"react\s*native|mobile\s*(?:app\s*|and\s*web\s*)?(?:developer|engineer)|"
+    r"shopify\s*(?:developer|engineer)|wordpress\s*(?:developer|engineer)|"
+    r"webflow\s*(?:developer|designer)|\.net\s*(?:full[\s\-]*stack|software|web)\s*(?:developer|engineer)|"
+    r"java\s*full[\s\-]*stack|application\s*(?:developer|engineer)|"
+    r"php\s*(?:developer|engineer)|laravel\s*(?:developer|engineer)|python\s*(?:developer|engineer))",
+    re.I,
+)
+PAT_FS_TIER1 = re.compile(
+    r"(full[\s\-]*stack|fullstack|front[\s\-]*end|frontend|react|next\.?js|angular|vue|"
+    r"node\.?js|typescript|mern|mean|flutter|react\s*native|web\s*developer|shopify|wordpress)",
+    re.I,
+)
+PAT_FS_NOISE = re.compile(
+    r"\b(intern|internship|working\s*student|sales|marketing\s*manager|digital\s*marketing|"
+    r"seo\s*executive|recruiter|hr\b|accountant|civil|mechanical|electrical|nurse|pharmacist|"
+    r"driver|cleaner|chef|teacher|lecturer|professor|receptionist|customer\s*service|inventory|"
+    r"procurement|purchase\s*officer|tutor|embedded|firmware|game\s*developer|godot|unity|unreal|"
+    r"erp\s*consultant|oracle\s*erp|sap\s*abap|devops|sre\b|qa\b|quality\s*control|qa/qc|"
+    r"test\s*automation|manual\s*tester|testing\s*engineer|sdet\b|security\s*engineer|"
+    r"cloud\s*security|tableau|power\s*bi|uae\s*national|project\s*coordinator|scrum\s*master|"
+    r"graphic\s*designer|ui/ux\s*designer|ux\s*designer|product\s*designer|structural\s*engineer)\b",
+    re.I,
+)
+
+PAT_COMPANY_AGE = re.compile(
+    r"\b(?:company|firm|organization|we\s+have|established|founded|heritage|legacy|"
+    r"for\s+over|more\s+than)\s+(?:over\s+)?\d+\s*\+?\s*(?:years?|yrs?)\b",
+    re.I,
+)
+PAT_EXP_RANGE = re.compile(r"\b(\d{1,2})\s*\+?\s*(?:to|-|–)\s*(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b", re.I)
+PAT_EXP_SINGLE = re.compile(
+    r"(?:minimum|min\.?|at\s*least|with|requires?|having|around|approx\.?)?\s*(\d{1,2})\s*\+?\s*(?:years?|yrs?)\s*(?:of\s+)?(?:relevant\s+|industry\s+|practical\s+|hands-on\s+)?(?:experience|exp)?\b",
+    re.I,
+)
+PAT_JUNIOR_TITLE = re.compile(r"\b(junior|jr\.?|entry[\s\-]*level|associate|graduate|early\s*career|mid[\s\-]*level)\b", re.I)
+PAT_SENIOR_GUARD = re.compile(
+    r"\b(principal|staff|director|vp|vice\s*president|head\s*of|chief|cto|lead|architect|senior\s*manager|senior|sr\.?)\b",
+    re.I,
+)
+PAT_EXEC_BLOCK = re.compile(
+    r"\b(principal|staff|director|vp|vice\s*president|head\s*of|chief|cto|senior\s*manager|senior|sr\.?)\b",
+    re.I,
+)
+
+
+def nfkc(val: str) -> str:
+    return unicodedata.normalize("NFKC", str(val or "")).strip()
+
+
+def norm_comp(company: str) -> str:
+    c = nfkc(company).lower()
+    if "delivery hero" in c or "talabat" in c:
+        return "delivery_hero_talabat"
+    if "alpha algorithms" in c:
+        return "alpha algorithms"
+    if c in ("bankfab", "fab") or "first abu dhabi" in c:
+        return "first abu dhabi"
+    c = re.sub(r"\(.*?\)", "", c)
+    c = re.sub(
+        r"\b(llc|l\.l\.c\.?|inc\.?|ltd\.?|limited|fze|fzco|llp|co\.?|pjsc|ventures|group|se|"
+        r"corporation|corp\.?|plc|solutions|technologies|technology|services)\b",
+        "",
+        c,
+    )
+    return re.sub(r"\s+", " ", c).strip()
+
+
+def norm_title(title: str) -> str:
+    t = nfkc(title).lower()
+    t = re.sub(r"\s*-\s*(?:dubai|abu dhabi|uae)$", "", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def clean_url(url: str) -> str:
+    if not url or str(url).strip().lower() in ("nan", "none", ""):
+        return ""
+    u = str(url).strip()
+    if "linkedin.com/signup/cold-join" in u and "session_redirect=" in u:
+        try:
+            qs = parse_qs(urlparse(u).query)
+            redir = qs.get("session_redirect", [""])[0]
+            if redir:
+                u = unquote(redir).split("?")[0]
+        except Exception:
+            pass
+    if "linkedin.com/jobs/view/" in u:
+        m = re.search(r"/view/(?:[^/?]*-)?(\d{8,12})", u)
+        u = f"https://www.linkedin.com/jobs/view/{m.group(1)}" if m else u.split("?")[0]
+    if "ae.indeed.com" in u:
+        if u.startswith("http://"):
+            u = "https://" + u[len("http://"):]
+        m_jk = re.search(r"[?&]jk=([a-f0-9]+)", u, re.I) or re.search(
+            r"-([a-f0-9]{16})(?:$|[/?])", u, re.I
+        )
+        if m_jk:
+            u = f"https://ae.indeed.com/viewjob?jk={m_jk.group(1).lower()}"
+    return u if u.startswith(("http://", "https://")) and " " not in u else ""
+
+
+def extract_li_id(url: str) -> str:
+    m = re.search(r"/view/(?:[^/?]*-)?(\d{8,12})", str(url or "")) or re.search(
+        r"-(\d{8,12})(?:\?|$)", str(url or "")
+    )
+    return m.group(1) if m else ""
+
+
+def extract_jk(url: str) -> str:
+    m = re.search(r"[?&]jk=([a-f0-9]+)", str(url or ""), re.I) or re.search(
+        r"-([a-f0-9]{16})(?:$|[/?])", str(url or ""), re.I
+    )
+    return m.group(1).lower() if m else ""
+
+
+def job_identity_tokens(job: dict) -> tuple[str, str, str]:
+    au = clean_url(job.get("apply_url") or "")
+    u = clean_url(job.get("url") or "")
+    jid = str(job.get("id") or extract_li_id(u) or extract_li_id(au) or extract_jk(au) or extract_jk(u) or "")
+    best_url = (au or u).rstrip("/").lower()
+    key = f"{norm_title(job.get('title', ''))}||{norm_comp(job.get('company', ''))}"
+    return jid, best_url, key
+
+
+def analyze_experience(title: str, description: str) -> dict:
+    """
+    Extract realistic minimum required years of experience for <5 years filtering.
+    Unconditionally excludes executive/senior/principal/staff titles and any role
+    stating >=5 years required in the description.
+    """
+    t = nfkc(title)
+    if PAT_EXEC_BLOCK.search(t) or re.search(r"\blead\b", t, re.I):
+        return {"min_years": 6, "exp_label": "Senior / Lead / Principal", "under_5_eligible": False, "verified_under_5": False}
+
+    d_clean = PAT_COMPANY_AGE.sub(" ", nfkc(description))
+    text_blob = f"{t} {d_clean}"
+    candidates = []
+
+    def _blank_span(m):
+        lo, hi = int(m.group(1)), int(m.group(2))
+        if 0 <= lo <= 20 and lo <= hi <= 25:
+            candidates.append((lo, f"{lo}-{hi} yrs"))
+        return " "
+
+    text_no_ranges = PAT_EXP_RANGE.sub(_blank_span, text_blob)
+
+    for m in PAT_EXP_SINGLE.finditer(text_no_ranges):
+        val = int(m.group(1))
+        if 0 <= val <= 20:
+            candidates.append((val, f"{val}+ yrs"))
+
+    if candidates:
+        highest_req = max(c[0] for c in candidates)
+        lowest_req = min(c[0] for c in candidates)
+        if highest_req >= 5:
+            hit_label = next(c[1] for c in candidates if c[0] == highest_req)
+            return {"min_years": highest_req, "exp_label": hit_label, "under_5_eligible": False, "verified_under_5": False}
+        hit_label = next(c[1] for c in candidates if c[0] == lowest_req)
+        return {"min_years": lowest_req, "exp_label": hit_label, "under_5_eligible": True, "verified_under_5": True}
+
+    if PAT_JUNIOR_TITLE.search(t):
+        return {"min_years": 1, "exp_label": "Junior / Early Career", "under_5_eligible": True, "verified_under_5": True}
+
+    return {"min_years": None, "exp_label": "Not specified (<5yr open)", "under_5_eligible": True, "verified_under_5": False}
+
+
+# ---------------------------------------------------------------------------
+# Multi-Source UAE Job Collectors
+# ---------------------------------------------------------------------------
+def is_valid_uae_record(title: str, location: str, desc: str, url: str, apply_url: str) -> bool:
+    if PAT_NON_UAE.search(title) and not PAT_UAE.search(title):
+        return False
+    combined_loc = f"{title} {location}"
+    if PAT_NON_UAE.search(combined_loc) and not PAT_UAE.search(location):
+        return False
+    if "uae national" in (desc or "")[:500].lower() and "only" in (desc or "")[:500].lower():
+        return False
+    return is_strict_uae_job(location or "UAE", url, apply_url, title)
+
+
+def collect_from_supabase(sb) -> list[dict]:
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=72)).isoformat()
+    rows_by_hash = {}
+    for col in ("first_seen", "posted_at"):
+        try:
+            res = (
+                sb.table("jobs")
+                .select("*")
+                .eq("active", True)
+                .gte(col, cutoff)
+                .order(col, desc=True)
+                .limit(1500)
+                .execute()
+            )
+            for row in (res.data or []):
+                jh = str(row.get("job_hash") or "")
+                if jh and jh not in rows_by_hash:
+                    rows_by_hash[jh] = row
+        except Exception as e:
+            logger.warning(f"Supabase fetch ({col}) error: {e}")
+
+    out = []
+    for dj in rows_by_hash.values():
+        t = nfkc(dj.get("title") or "")
+        c = nfkc(dj.get("company") or "") or "Confidential Employer (UAE)"
+        loc = nfkc(dj.get("location") or "UAE")
+        d = nfkc(dj.get("description") or "")
+        u = clean_url(dj.get("url") or "")
+        au = clean_url(dj.get("apply_url") or "") or u
+        if not t or not au or not is_valid_uae_record(t, loc, d, u, au):
+            continue
+        em, ph, wa = extract_contacts_from_text(d)
+        dt = (dj.get("posted_at") or dj.get("first_seen") or "")[:10]
+        out.append({
+            "id": extract_li_id(u) or extract_jk(u) or str(dj.get("job_hash") or ""),
+            "source": dj.get("source") or "supabase",
+            "title": t,
+            "company": c,
+            "location": loc,
+            "posted": dt or datetime.now(GST_TZ).strftime("%Y-%m-%d"),
+            "url": u or au,
+            "apply_url": au,
+            "company_url": "",
+            "description": d,
+            "emails": em,
+            "phones": ph,
+            "whatsapp": wa,
+            "recruiter": "",
+            "recruiter_url": "",
+            "link_status": "Supabase Index",
+        })
+    logger.info(f"Collected {len(out)} active 72h jobs from Supabase.")
+    return out
+
+
+def collect_from_ats() -> list[dict]:
+    out = []
+    for cname, slug in [("Bybit", "bybit"), ("OKX", "okx"), ("Tabby", "tabby"), ("Careem", "careem")]:
+        try:
+            r = requests.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true", timeout=8)
+            if r.status_code != 200:
+                continue
+            for j in r.json().get("jobs", []):
+                t = nfkc(j.get("title", ""))
+                loc = nfkc((j.get("location") or {}).get("name", ""))
+                u = clean_url(j.get("absolute_url", ""))
+                dt = (j.get("updated_at") or "")[:10]
+                if not (t and u and PAT_UAE.search(f"{t} {loc}")):
+                    continue
+                if not (PAT_AI_TITLE.search(t) or PAT_FS_TITLE.search(t)):
+                    continue
+                desc = nfkc(BeautifulSoup(html.unescape(j.get("content", "")), "html.parser").get_text("\n", strip=True))
+                em, ph, wa = extract_contacts_from_text(desc)
+                out.append({
+                    "id": str(j.get("id", "")),
+                    "source": "career_page",
+                    "title": t,
+                    "company": cname,
+                    "location": loc or "UAE",
+                    "posted": dt or datetime.now(GST_TZ).strftime("%Y-%m-%d"),
+                    "url": u,
+                    "apply_url": u,
+                    "company_url": f"https://boards.greenhouse.io/{slug}",
+                    "description": desc,
+                    "emails": em,
+                    "phones": ph,
+                    "whatsapp": wa,
+                    "recruiter": "",
+                    "recruiter_url": "",
+                    "link_status": "LIVE_200",
+                })
+        except Exception:
+            continue
+
+    try:
+        ra = requests.get("https://api.ashbyhq.com/posting-api/job-board/brain.co", timeout=8)
+        if ra.status_code == 200:
+            for j in ra.json().get("jobs", []):
+                t = nfkc(j.get("title", ""))
+                loc = nfkc(j.get("location", ""))
+                u = clean_url(j.get("jobUrl", ""))
+                dt = (j.get("publishedAt") or "")[:10]
+                if t and u and PAT_UAE.search(f"{t} {loc}") and (PAT_AI_TITLE.search(t) or PAT_FS_TITLE.search(t)):
+                    desc = nfkc(BeautifulSoup(
+                        html.unescape(j.get("descriptionHtml", "") or j.get("descriptionPlain", "")),
+                        "html.parser",
+                    ).get_text("\n", strip=True))
+                    em, ph, wa = extract_contacts_from_text(desc)
+                    out.append({
+                        "id": str(j.get("id", "")),
+                        "source": "career_page",
+                        "title": t,
+                        "company": "Brain Co.",
+                        "location": loc or "UAE",
+                        "posted": dt or datetime.now(GST_TZ).strftime("%Y-%m-%d"),
+                        "url": u,
+                        "apply_url": u,
+                        "company_url": "https://jobs.ashbyhq.com/brain.co",
+                        "description": desc,
+                        "emails": em,
+                        "phones": ph,
+                        "whatsapp": wa,
+                        "recruiter": "",
+                        "recruiter_url": "",
+                        "link_status": "LIVE_200",
+                    })
+    except Exception:
+        pass
+    logger.info(f"Collected {len(out)} direct ATS jobs (Greenhouse/Ashby).")
+    return out
+
+
+def collect_from_linkedin_guest() -> list[dict]:
+    keywords = [
+        "AI Engineer",
+        "Generative AI",
+        "Machine Learning Engineer",
+        "Data Scientist",
+        "Computer Vision",
+        "LLM Engineer",
+        "Full Stack Developer",
+        "Frontend Developer",
+        "Software Engineer",
+        "Software Developer",
+    ]
+    seen = {}
+    for kw in keywords:
+        for attempt in range(3):
+            try:
+                r = requests.get(
+                    "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search",
+                    params={
+                        "keywords": kw,
+                        "location": "United Arab Emirates",
+                        "f_TPR": "r86400",
+                        "start": 0,
+                    },
+                    headers=HTTP_HEADERS,
+                    timeout=12,
+                )
+                if r.status_code == 429:
+                    time.sleep(4 + attempt * 4)
+                    continue
+                if r.status_code != 200 or not r.text.strip():
+                    break
+                soup = BeautifulSoup(r.text, "html.parser")
+                for card in soup.select("li"):
+                    a = card.select_one("a.base-card__full-link")
+                    href = a.get("href", "") if a else ""
+                    m_id = re.search(r"-(\d+)\?", href) or re.search(r"/view/(\d+)", href)
+                    jid = m_id.group(1) if m_id else ""
+                    if not jid or jid in seen:
+                        continue
+                    t_el = card.select_one("h3.base-search-card__title")
+                    co_el = card.select_one("h4.base-search-card__subtitle")
+                    loc_el = card.select_one("span.job-search-card__location")
+                    dt_el = card.select_one("time")
+                    title = nfkc(t_el.get_text(strip=True)) if t_el else ""
+                    company = nfkc(co_el.get_text(strip=True)) if co_el else "Confidential Employer (UAE)"
+                    loc = nfkc(loc_el.get_text(strip=True)) if loc_el else "UAE"
+                    posted_dt = (dt_el.get("datetime", "") if dt_el else "")[:10]
+                    jurl = f"https://www.linkedin.com/jobs/view/{jid}"
+                    if not title or not is_valid_uae_record(title, loc, "", jurl, jurl):
+                        continue
+                    if not (PAT_AI_TITLE.search(title) or PAT_FS_TITLE.search(title)):
+                        continue
+                    seen[jid] = {
+                        "id": jid,
+                        "source": "linkedin",
+                        "title": title,
+                        "company": company,
+                        "location": loc,
+                        "posted": posted_dt or datetime.now(GST_TZ).strftime("%Y-%m-%d"),
+                        "url": jurl,
+                        "apply_url": jurl,
+                        "company_url": "",
+                        "description": "",
+                        "emails": [],
+                        "phones": [],
+                        "whatsapp": [],
+                        "recruiter": "",
+                        "recruiter_url": "",
+                        "link_status": "",
+                    }
+                break
+            except Exception:
+                break
+        time.sleep(1.0)
+    logger.info(f"Collected {len(seen)} unique 24h jobs from LinkedIn Guest API.")
+    return list(seen.values())
+
+
+def collect_from_jobspy(max_seconds: int = 210) -> list[dict]:
+    queries = [
+        ("indeed", "United Arab Emirates", "AI engineer"),
+        ("indeed", "United Arab Emirates", "machine learning"),
+        ("indeed", "United Arab Emirates", "generative AI"),
+        ("indeed", "United Arab Emirates", "data scientist"),
+        ("indeed", "United Arab Emirates", "full stack developer"),
+        ("indeed", "United Arab Emirates", "frontend developer"),
+        ("indeed", "United Arab Emirates", "software engineer"),
+        ("bayt", "UAE", "AI engineer"),
+        ("bayt", "UAE", "data scientist"),
+        ("bayt", "UAE", "full stack developer"),
+        ("bayt", "UAE", "software engineer"),
+    ]
+    out = []
+    t0 = time.time()
+    for site, loc_q, term in queries:
+        if time.time() - t0 >= max_seconds:
+            logger.warning("JobSpy hourly budget reached; continuing with collected rows.")
+            break
+        try:
+            df = scrape_jobs(
+                site_name=[site],
+                search_term=term,
+                location=loc_q,
+                results_wanted=20,
+                hours_old=24,
+                country_indeed="United Arab Emirates",
+                fetch_description=True,
+                verbose=0,
+            )
+            if df is None or df.empty:
+                continue
+            for _, row in df.iterrows():
+                title = nfkc(row.get("title", ""))
+                company = nfkc(row.get("company", ""))
+                if not title or title.lower() == "nan":
+                    continue
+                if not company or company.lower() == "nan":
+                    company = "Confidential Employer (UAE)"
+                country = nfkc(row.get("country", ""))
+                if country and country.lower() not in ("nan", "none", "", "united arab emirates", "uae", "ae"):
+                    continue
+                city = nfkc(row.get("city", ""))
+                state = nfkc(row.get("state", ""))
+                loc_s = ", ".join(p for p in (city, state) if p and p.lower() != "nan") or "UAE"
+                desc = nfkc(row.get("description", ""))
+                if desc.lower() == "nan":
+                    desc = ""
+                jurl = clean_url(row.get("job_url", ""))
+                durl = clean_url(row.get("job_url_direct", "")) or jurl
+                if not durl or not is_valid_uae_record(title, loc_s, desc, jurl, durl):
+                    continue
+                if not (PAT_AI_TITLE.search(title) or PAT_FS_TITLE.search(title)):
+                    continue
+                dt = nfkc(row.get("date_posted", ""))[:10]
+                if dt.lower() == "nan":
+                    dt = ""
+                em, ph, wa = extract_contacts_from_text(desc)
+                out.append({
+                    "id": extract_jk(durl) or extract_jk(jurl) or "",
+                    "source": site,
+                    "title": title,
+                    "company": company,
+                    "location": loc_s,
+                    "posted": dt or datetime.now(GST_TZ).strftime("%Y-%m-%d"),
+                    "url": jurl or durl,
+                    "apply_url": durl,
+                    "company_url": clean_url(row.get("company_url_direct", "") or row.get("company_url", "")),
+                    "description": desc,
+                    "emails": em,
+                    "phones": ph,
+                    "whatsapp": wa,
+                    "recruiter": "",
+                    "recruiter_url": "",
+                    "link_status": "Live ViewJob" if "indeed.com" in durl else "Live Portal",
+                })
+        except Exception as e:
+            logger.warning(f"JobSpy [{site}] '{term}' err: {e}")
+        time.sleep(0.5)
+    logger.info(f"Collected {len(out)} 24h jobs from JobSpy (Indeed/Bayt).")
+    return out
+
+
+def merge_jobs(items: list[dict]) -> list[dict]:
+    merged = {}
+    jk_map, li_map = {}, {}
+    for item in items:
+        t = nfkc(item.get("title", ""))
+        c = nfkc(item.get("company", ""))
+        if not t:
+            continue
+        au = clean_url(item.get("apply_url", ""))
+        u = clean_url(item.get("url", "")) or au
+        if not (u or au):
+            continue
+        item["url"] = u
+        item["apply_url"] = au or u
+        jk = extract_jk(u) or extract_jk(au)
+        lid = extract_li_id(u) or extract_li_id(au)
+        key = (norm_title(t), norm_comp(c))
+        if jk and jk in jk_map:
+            key = jk_map[jk]
+        elif lid and lid in li_map:
+            key = li_map[lid]
+        if jk:
+            jk_map[jk] = key
+        if lid:
+            li_map[lid] = key
+
+        if key not in merged:
+            merged[key] = dict(item)
+        else:
+            cur = merged[key]
+            if "confidential" in cur["company"].lower() and "confidential" not in c.lower():
+                cur["company"] = c
+            srcs = [s.strip() for s in (cur["source"] + "," + item["source"]).split(",") if s.strip()]
+            cur["source"] = ", ".join(dict.fromkeys(srcs))
+            if len(item.get("description", "")) > len(cur.get("description", "")):
+                cur["description"] = item["description"]
+            if au and "linkedin.com" in cur["apply_url"] and "linkedin.com" not in au:
+                cur["apply_url"] = au
+            for fld in ("emails", "phones", "whatsapp"):
+                cur[fld] = sorted(set((cur.get(fld) or []) + (item.get(fld) or [])))
+            for fld in ("recruiter", "recruiter_url", "company_url"):
+                if not cur.get(fld) and item.get(fld):
+                    cur[fld] = item[fld]
+            if (item.get("posted") or "") > (cur.get("posted") or ""):
+                cur["posted"] = item["posted"]
+    return list(merged.values())
+
+
+# ---------------------------------------------------------------------------
+# Profile Matching, Priority Scoring & Contact Verification
+# ---------------------------------------------------------------------------
+def matches_profile(job: dict, profile: dict) -> tuple[bool, int, str]:
+    """
+    Evaluate whether a job matches a recipient's profile.
+    Returns (matched, tier_num, tag_note).
+    """
+    track = profile.get("track", "ai_ml")
+    title = job["title"]
+    company = job["company"]
+    desc = job.get("description", "")
+    loc = job.get("location", "")
+    blob_tc = f"{title} {company}"
+
+    if track == "ai_ml":
+        if PAT_AI_NOISE.search(blob_tc):
+            return False, 0, ""
+        is_ai = bool(
+            PAT_AI_TITLE.search(title)
+            or (profile.get("include_all") and ("agentic ai" in desc.lower() or "artificial intelligence" in desc[:600].lower()))
+        )
+        if not is_ai:
+            return False, 0, ""
+        if not profile.get("include_all") and PAT_AI_TIER2.search(title) and not re.search(
+            r"\b(ai engineer|machine learning|mlops|llm|genai|data scientist|computer vision|nlp|robotics)\b",
+            title,
+            re.I,
+        ):
+            tier = 2
+        else:
+            tier = 2 if PAT_AI_TIER2.search(title) else 1
+
+        # Priority City (Abu Dhabi priority profile)
+        if (profile.get("priority_city") or "").lower() == "abu dhabi":
+            is_auh = bool(PAT_ABU_DHABI.search(f"{title} {loc} {desc[:400]}"))
+            return True, (1 if is_auh else 2), ("Abu Dhabi Priority" if is_auh else "Other UAE Emirate")
+
+        # Experience < 5 years profile
+        max_exp = profile.get("max_exp_years")
+        if max_exp is not None:
+            exp_info = analyze_experience(title, desc)
+            job["exp_info"] = exp_info
+            if not exp_info["under_5_eligible"]:
+                return False, 0, ""
+            return True, (1 if exp_info["verified_under_5"] else 2), exp_info["exp_label"]
+
+        return True, tier, "Core AI" if tier == 1 else "AI Product / Advisory"
+
+    if track == "fullstack_swe":
+        if PAT_FS_NOISE.search(blob_tc):
+            return False, 0, ""
+        if not PAT_FS_TITLE.search(title):
+            return False, 0, ""
+        tier = 1 if PAT_FS_TIER1.search(title) else 2
+        return True, tier, "Full Stack / Frontend / Mobile" if tier == 1 else "Software Engineer / App Dev"
+
+    return False, 0, ""
+
+
+def verify_and_enrich_job(job: dict, company_cache: dict, online_lookup_budget: list[int]) -> bool:
+    """
+    Verify live LinkedIn/Portal status, pull full JD + recruiter + direct apply link,
+    extract phone/WhatsApp/email, and enrich UAE office contacts. Returns False if expired.
+    """
+    if job.get("_enriched"):
+        return not job.get("_expired", False)
+    job["_enriched"] = True
+
+    lid = extract_li_id(job.get("url")) or extract_li_id(job.get("apply_url"))
+    if lid:
+        for attempt in range(3):
+            try:
+                r = requests.get(
+                    f"https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{lid}",
+                    headers=HTTP_HEADERS,
+                    timeout=12,
+                )
+                if r.status_code == 429:
+                    time.sleep(3 + attempt * 3)
+                    continue
+                if r.status_code == 404 or "No longer accepting applications" in r.text or "closed-job" in r.text:
+                    job["_expired"] = True
+                    return False
+                if r.status_code == 200:
+                    job["link_status"] = "Verified Live (HTTP 200)"
+                    soup = BeautifulSoup(r.text, "html.parser")
+                    de = soup.select_one(".show-more-less-html__markup, .description__text")
+                    if de:
+                        dn = nfkc(de.get_text("\n", strip=True))
+                        if len(dn) > len(job.get("description", "")):
+                            job["description"] = dn
+                    rec_el = soup.select_one(".message-the-recruiter__content h3, .base-main-card__title")
+                    if rec_el and not job.get("recruiter"):
+                        job["recruiter"] = nfkc(rec_el.get_text(strip=True))
+                    rec_a = soup.select_one(
+                        ".message-the-recruiter__content a[href*='linkedin.com/in/'], "
+                        ".base-main-card a[href*='linkedin.com/in/']"
+                    )
+                    if rec_a and rec_a.get("href") and not job.get("recruiter_url"):
+                        job["recruiter_url"] = rec_a.get("href").split("?")[0]
+                    comp_a = soup.select_one("a.topcard__org-name-link")
+                    if comp_a and comp_a.get("href") and not job.get("company_url"):
+                        job["company_url"] = comp_a.get("href").split("?")[0]
+                    ac = soup.select_one("code#applyUrl")
+                    if ac:
+                        m_ac = re.search(r'"(https?://[^"]+)"', ac.decode_contents())
+                        if m_ac:
+                            cu = clean_url(m_ac.group(1))
+                            if cu:
+                                job["apply_url"] = cu
+                    if not job.get("apply_url") or job["apply_url"] == job["url"]:
+                        ae = soup.select_one("a.apply-button, a[data-tracking-control-name*='apply']")
+                        if ae and ae.get("href"):
+                            cu = clean_url(ae.get("href"))
+                            if cu:
+                                job["apply_url"] = cu
+                break
+            except Exception:
+                break
+        time.sleep(0.5)
+        if not job.get("link_status"):
+            job["link_status"] = "LinkedIn Live Check"
+    elif not job.get("link_status"):
+        au = job["apply_url"]
+        if "ae.indeed.com" in au:
+            job["link_status"] = "Indeed Live Index (viewjob)"
+        else:
+            try:
+                rx = requests.get(au, headers=HTTP_HEADERS, timeout=8, allow_redirects=True)
+                if 400 <= rx.status_code < 500:
+                    job["_expired"] = True
+                    return False
+                job["link_status"] = f"Verified Active (HTTP {rx.status_code})"
+            except Exception:
+                job["link_status"] = "Direct Portal Link"
+
+    if "uae national" in (job.get("description") or "")[:500].lower() and "only" in (job.get("description") or "")[:500].lower():
+        job["_expired"] = True
+        return False
+
+    em, ph, wa = extract_contacts_from_text(job.get("description", ""))
+    job["emails"] = sorted(set((job.get("emails") or []) + em))
+    job["phones"] = sorted(set((job.get("phones") or []) + ph))
+    job["whatsapp"] = sorted(set((job.get("whatsapp") or []) + wa))
+
+    static_hit = lookup_company_contacts(job["company"])
+    if static_hit and (any(c.isdigit() for c in static_hit.get("phone", "")) or "@" in static_hit.get("email", "")):
+        info = static_hit
+    elif online_lookup_budget[0] > 0:
+        online_lookup_budget[0] -= 1
+        info = enrich_company_online(
+            job["company"],
+            location=job.get("location", "UAE"),
+            apply_url=job.get("apply_url", ""),
+            company_url=job.get("company_url", ""),
+            cache=company_cache,
+        )
+    else:
+        info = static_hit
+
+    job["addr"] = info.get("addr", "")
+    job["comp_phone"] = info.get("phone", "")
+    job["comp_email"] = info.get("email", "")
+    return True
+
+
+def score_job(job: dict, tier: int, profile: dict) -> tuple:
+    s = 0
+    if tier == 1:
+        s += 500
+    if (profile.get("priority_city") or "").lower() == "abu dhabi" and PAT_ABU_DHABI.search(
+        f"{job['title']} {job['location']}"
+    ):
+        s += 300
+    if profile.get("max_exp_years") is not None and (job.get("exp_info") or {}).get("verified_under_5"):
+        s += 250
+    if job.get("phones") or job.get("whatsapp"):
+        s += 95
+    if job.get("emails"):
+        s += 90
+    if job.get("recruiter"):
+        s += 75
+    if job.get("comp_phone") and ("+" in job["comp_phone"] or "800" in job["comp_phone"] or "600 " in job["comp_phone"]):
+        s += 50
+    if job.get("comp_email") and "@" in job["comp_email"]:
+        s += 40
+    return (s, job.get("posted", ""), job.get("title", ""))
+
+
+# ---------------------------------------------------------------------------
+# State Persistence in Private Supabase Storage Bucket
+# ---------------------------------------------------------------------------
+def load_state(sb) -> dict:
+    try:
+        sb.storage.create_bucket(STATE_BUCKET, options={"public": False})
+    except Exception:
+        pass
+    try:
+        raw = sb.storage.from_(STATE_BUCKET).download(STATE_BLOB)
+        data = json.loads(raw.decode("utf-8"))
+        if isinstance(data, dict):
+            data.setdefault("profiles", {})
+            data.setdefault("company_cache", {})
+            return data
+    except Exception:
+        pass
+    return {"profiles": {}, "company_cache": {}, "last_run_utc": ""}
+
+
+def prune_state(state: dict) -> dict:
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=STATE_RETENTION_DAYS)).isoformat()
+    for pdata in state.get("profiles", {}).values():
+        for bucket_key in ("sent_ids", "sent_urls", "sent_keys"):
+            d = pdata.get(bucket_key, {})
+            if isinstance(d, dict):
+                kept = {k: v for k, v in d.items() if str(v) >= cutoff}
+                if len(kept) > 15000:
+                    kept = dict(sorted(kept.items(), key=lambda kv: kv[1], reverse=True)[:15000])
+                pdata[bucket_key] = kept
+    cc = state.get("company_cache", {})
+    if len(cc) > 1000:
+        state["company_cache"] = dict(list(cc.items())[-1000:])
+    return state
+
+
+def save_state(sb, state: dict):
+    state = prune_state(state)
+    state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
+    payload = json.dumps(state, ensure_ascii=False).encode("utf-8")
+    sb.storage.from_(STATE_BUCKET).upload(
+        STATE_BLOB,
+        payload,
+        file_options={"content-type": "application/json", "upsert": "true"},
+    )
+
+
+def is_already_sent(job: dict, pstate: dict) -> bool:
+    jid, best_url, key = job_identity_tokens(job)
+    if jid and jid in pstate.get("sent_ids", {}):
+        return True
+    if best_url and best_url in pstate.get("sent_urls", {}):
+        return True
+    if key and key in pstate.get("sent_keys", {}):
+        return True
+    return False
+
+
+def mark_sent(jobs: list[dict], pstate: dict, stamp: str):
+    for key_name in ("sent_ids", "sent_urls", "sent_keys"):
+        pstate.setdefault(key_name, {})
+    for j in jobs:
+        jid, best_url, key = job_identity_tokens(j)
+        if jid:
+            pstate["sent_ids"][jid] = stamp
+        if best_url:
+            pstate["sent_urls"][best_url] = stamp
+        if key:
+            pstate["sent_keys"][key] = stamp
+
+
+# ---------------------------------------------------------------------------
+# ReportLab PDF Generator
+# ---------------------------------------------------------------------------
+def _xml_clean(val: str) -> str:
+    if not val:
+        return ""
+    s = html_unescape(nfkc(val))
+    return escape(re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", s))
+
+
+def _link_tag(url: str, label: str = "") -> str:
+    u = clean_url(url) or (url or "").strip()
+    if not u:
+        return ""
+    return f"<link href='{escape(u)}' color='#2563EB'><u>{_xml_clean(label or u)}</u></link>"
+
+
+def _fmt_desc(desc: str) -> str:
+    if not desc:
+        return "<i>Full description hosted on employer/portal link — open Apply Link above.</i>"
+    d = html_unescape(nfkc(desc)).replace(r"\*", "*").replace(r"\-", "-").replace(r"\&", "&")
+    d = re.sub(r"\n?\s*Show more\s*\n?\s*Show less\s*$", "", d, flags=re.I)
+    d = re.sub(r"\n?\s*Show more\s*$", "", d, flags=re.I)
+    d = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", d)
+    lines, prev = [], False
+    for raw_ln in d.splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            if not prev:
+                lines.append("")
+            prev = True
+            continue
+        prev = False
+        esc_ln = escape(ln)
+        esc_ln = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", esc_ln).replace("**", "")
+        lines.append(esc_ln)
+    return "<br/>".join(lines[:90])
+
+
+def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: list[dict], now_utc: datetime) -> int:
+    os.makedirs(os.path.dirname(pdf_path), exist_ok=True)
+    all_jobs = sec1 + sec2
+    gst_str = now_utc.astimezone(GST_TZ).strftime("%d %b %Y %H:%M GST")
+    ist_str = now_utc.astimezone(IST_TZ).strftime("%H:%M IST")
+
+    styles = getSampleStyleSheet()
+    title_st = ParagraphStyle("T", parent=styles["Heading1"], fontSize=13.5, leading=17, textColor=colors.HexColor("#0F172A"), spaceAfter=4)
+    sub_st = ParagraphStyle("S", parent=styles["Normal"], fontSize=8.1, leading=11.2, textColor=colors.HexColor("#334155"), spaceAfter=6)
+    sec_st = ParagraphStyle("H", parent=styles["Heading2"], fontSize=11.0, leading=13.8, textColor=colors.HexColor("#1E3A8A"), spaceBefore=5, spaceAfter=4)
+    jt_st = ParagraphStyle("JT", parent=styles["Heading3"], fontSize=9.8, leading=12.4, textColor=colors.HexColor("#0F172A"), spaceBefore=5, spaceAfter=2)
+    meta_st = ParagraphStyle("M", parent=styles["Normal"], fontSize=7.8, leading=10.4, textColor=colors.HexColor("#334155"), spaceAfter=3)
+    desc_st = ParagraphStyle("D", parent=styles["Normal"], fontSize=7.8, leading=10.6, textColor=colors.HexColor("#1E293B"), spaceAfter=5)
+    th_st = ParagraphStyle("TH", parent=styles["Normal"], fontSize=6.8, leading=8.4, textColor=colors.white, fontName="Helvetica-Bold")
+    cell_st = ParagraphStyle("C", parent=styles["Normal"], fontSize=6.5, leading=8.1, textColor=colors.HexColor("#0F172A"))
+
+    with_phone = sum(
+        1 for j in all_jobs
+        if j.get("phones") or j.get("whatsapp") or any(c.isdigit() for c in (j.get("comp_phone") or ""))
+    )
+    with_contact = sum(
+        1 for j in all_jobs
+        if j.get("emails") or j.get("phones") or j.get("whatsapp") or j.get("recruiter")
+        or "@" in (j.get("comp_email") or "") or any(c.isdigit() for c in (j.get("comp_phone") or ""))
+    )
+    src_counts = Counter(s.strip() for j in all_jobs for s in (j.get("source") or "").split(",") if s.strip())
+    src_summary = " + ".join(f"{k.title()} ({v})" for k, v in src_counts.most_common()) or "Multi-Source"
+
+    if (profile.get("priority_city") or "").lower() == "abu dhabi":
+        s1_title = f"Section 1 (Priority): Abu Dhabi & Al Ain AI Roles ({len(sec1)})"
+        s2_title = f"Section 2: Dubai, Sharjah & Other UAE AI Roles ({len(sec2)})"
+        hubs_title = "Direct UAE & Abu Dhabi AI Hubs Directory"
+        hubs_rows = AUH_ECOSYSTEM_HUBS[:12]
+    elif profile.get("max_exp_years") is not None:
+        s1_title = f"Section 1 (Priority): Verified Under-5 Years / Junior / Early Career AI Roles ({len(sec1)})"
+        s2_title = f"Section 2: General / Mid-Level AI Roles (No 5+ Yr Gate Stated) ({len(sec2)})"
+        hubs_title = "Top UAE AI Labs & Talent Hubs Directory"
+        hubs_rows = AI_HUBS_DIRECTORY[:12]
+    elif profile.get("track") == "fullstack_swe":
+        s1_title = f"Section 1: Full Stack, Frontend & Mobile Developer Roles ({len(sec1)})"
+        s2_title = f"Section 2: Software Engineers & Application Developers ({len(sec2)})"
+        hubs_title = "Top UAE Software & Full Stack Engineering Hubs"
+        hubs_rows = TECH_HUBS_DIRECTORY
+    else:
+        s1_title = f"Section 1: Core AI Engineering, GenAI, LLM, ML & Data Science ({len(sec1)})"
+        s2_title = f"Section 2: AI Product, Advisory, Trainer & Adjacent Roles ({len(sec2)})"
+        hubs_title = "Top UAE AI Research Labs & Enterprise Hubs Directory"
+        hubs_rows = AI_HUBS_DIRECTORY[:15]
+
+    doc = SimpleDocTemplate(
+        pdf_path,
+        pagesize=A4,
+        rightMargin=11 * mm,
+        leftMargin=11 * mm,
+        topMargin=12 * mm,
+        bottomMargin=12 * mm,
+        title=f"{profile.get('label', 'UAE Jobs Hourly Alert')} - {gst_str}",
+    )
+    story = []
+    story.append(Paragraph(f"UAE Hourly Jobs Digest — {_xml_clean(profile.get('label', 'Custom Profile'))}", title_st))
+    story.append(Paragraph(
+        f"<b>Generated:</b> {_xml_clean(gst_str)} ({_xml_clean(ist_str)}) &nbsp;|&nbsp; "
+        f"<b>New Unseen Jobs:</b> {len(all_jobs)} ({len(sec1)} Priority/Sec 1 + {len(sec2)} Sec 2)<br/>"
+        f"<b>Sources:</b> {_xml_clean(src_summary)}<br/>"
+        f"<b>Contact Coverage:</b> <b>{with_contact}/{len(all_jobs)}</b> enriched with phone/email/recruiter/company HR "
+        f"(<b>{with_phone}</b> with direct or corporate UAE phone)",
+        sub_st,
+    ))
+    story.append(HRFlowable(width="100%", thickness=1, color=colors.HexColor("#CBD5E1"), spaceAfter=5))
+
+    # Directory A: Active Employers & Contacts in this digest
+    story.append(Paragraph("Active Employers & Direct Contact Summary", sec_st))
+    ct_rows = [[
+        Paragraph("Company", th_st),
+        Paragraph("Role(s)", th_st),
+        Paragraph("UAE Address", th_st),
+        Paragraph("Phone / WhatsApp / Email / Recruiter", th_st),
+    ]]
+    comp_map = {}
+    for j in all_jobs:
+        nc = norm_comp(j["company"])
+        g = comp_map.setdefault(nc, {
+            "company": j["company"], "roles": [], "addr": j.get("addr") or j["location"],
+            "emails": set(), "phones": set(), "rec": [],
+            "comp_phone": j.get("comp_phone", ""), "comp_email": j.get("comp_email", ""),
+        })
+        if j["title"] not in g["roles"]:
+            g["roles"].append(j["title"])
+        g["emails"].update(j.get("emails") or [])
+        g["phones"].update((j.get("phones") or []) + (j.get("whatsapp") or []))
+        if j.get("recruiter"):
+            rs = f"HR: {j['recruiter']}" + (f" ({j['recruiter_url']})" if j.get("recruiter_url") else "")
+            if rs not in g["rec"]:
+                g["rec"].append(rs)
+
+    for g in comp_map.values():
+        parts = []
+        if g["phones"]:
+            parts.append("Ph/WA: " + ", ".join(sorted(g["phones"])))
+        if g["emails"]:
+            parts.append("Email: " + ", ".join(sorted(g["emails"])))
+        parts.extend(g["rec"])
+        if g["comp_phone"] and g["comp_phone"] not in " ".join(parts):
+            parts.append("Tel: " + g["comp_phone"])
+        if g["comp_email"] and g["comp_email"] not in " ".join(parts):
+            parts.append("Co.: " + g["comp_email"])
+        roles_s = "; ".join(g["roles"][:3]) + (f" (+{len(g['roles'])-3})" if len(g["roles"]) > 3 else "")
+        ct_rows.append([
+            Paragraph(f"<b>{_xml_clean(g['company'])}</b>", cell_st),
+            Paragraph(_xml_clean(roles_s), cell_st),
+            Paragraph(_xml_clean(g["addr"]), cell_st),
+            Paragraph(_xml_clean(" | ".join(parts) or "Apply Direct via Link"), cell_st),
+        ])
+    ctbl = Table(ct_rows, colWidths=[34 * mm, 38 * mm, 46 * mm, 70 * mm], repeatRows=1)
+    ctbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#065F46")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F0FDF4")]),
+        ("TOPPADDING", (0, 0), (-1, -1), 2.2),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2.2),
+    ]))
+    story.append(ctbl)
+
+    def render_section(heading: str, rows: list[dict], hdr_hex: str):
+        if not rows:
+            return
+        story.append(PageBreak())
+        story.append(Paragraph(heading, sec_st))
+        tbl_rows = [[
+            Paragraph("#", th_st),
+            Paragraph("Job Title", th_st),
+            Paragraph("Company", th_st),
+            Paragraph("Location / Tag", th_st),
+            Paragraph("Source", th_st),
+            Paragraph("Phone / Email / HR Contact", th_st),
+        ]]
+        for idx, j in enumerate(rows, 1):
+            c_parts = []
+            if j.get("phones"):
+                c_parts.append(j["phones"][0])
+            if j.get("emails"):
+                c_parts.append(j["emails"][0])
+            if j.get("recruiter"):
+                c_parts.append(f"HR: {j['recruiter']}")
+            if not c_parts and j.get("comp_phone"):
+                c_parts.append(j["comp_phone"].split("|")[0].strip())
+            if len(c_parts) < 2 and j.get("comp_email") and "@" in j["comp_email"]:
+                c_parts.append(j["comp_email"].split("|")[0].strip())
+            loc_tag = j["location"]
+            if j.get("_tag"):
+                loc_tag = f"{j['location']} ({j['_tag']})"
+            src_disp = (j.get("source", "") or "").replace("career_page", "Direct ATS")[:18]
+            tbl_rows.append([
+                Paragraph(str(idx), cell_st),
+                Paragraph(_xml_clean(j["title"]), cell_st),
+                Paragraph(_xml_clean(j["company"]), cell_st),
+                Paragraph(_xml_clean(loc_tag), cell_st),
+                Paragraph(_xml_clean(src_disp), cell_st),
+                Paragraph(_xml_clean(" | ".join(c_parts[:2]) or "Portal Apply"), cell_st),
+            ])
+        t = Table(tbl_rows, colWidths=[8 * mm, 46 * mm, 36 * mm, 33 * mm, 19 * mm, 46 * mm], repeatRows=1)
+        t.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(hdr_hex)),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 2.2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2.2),
+        ]))
+        story.append(t)
+        story.append(PageBreak())
+
+        story.append(Paragraph(f"{heading} — Full Job Details, Contacts &amp; Descriptions", sec_st))
+        for idx, j in enumerate(rows, 1):
+            story.append(Paragraph(f"{idx}. {_xml_clean(j['title'])}", jt_st))
+            meta = [
+                f"<b>Company:</b> {_xml_clean(j['company'])} &nbsp;|&nbsp; <b>Location:</b> {_xml_clean(j['location'])}"
+                + (f" ({_xml_clean(j['_tag'])})" if j.get("_tag") else "")
+                + f" &nbsp;|&nbsp; <b>Source:</b> {_xml_clean(j.get('source', ''))} &nbsp;|&nbsp; "
+                f"<b>Posted:</b> {_xml_clean(j.get('posted', ''))} &nbsp;|&nbsp; <b>Status:</b> {_xml_clean(j.get('link_status', ''))}"
+            ]
+            if j.get("addr"):
+                meta.append(f"<b>UAE Office Address:</b> {_xml_clean(j['addr'])}")
+            if j.get("recruiter"):
+                rl = f"<b>LinkedIn Recruiter / HR:</b> {_xml_clean(j['recruiter'])}"
+                if j.get("recruiter_url"):
+                    rl += f" ({_link_tag(j['recruiter_url'])})"
+                meta.append(rl)
+            if j.get("emails"):
+                meta.append(f"<b>Direct Email:</b> <font color='#047857'><b>{_xml_clean(', '.join(j['emails']))}</b></font>")
+            if j.get("phones") or j.get("whatsapp"):
+                ph_str = ", ".join((j.get("phones") or []) + (j.get("whatsapp") or []))
+                meta.append(f"<b>Direct Phone / WhatsApp:</b> <font color='#047857'><b>{_xml_clean(ph_str)}</b></font>")
+            if j.get("comp_phone") or j.get("comp_email"):
+                ch = " &nbsp;|&nbsp; ".join(
+                    x for x in [
+                        f"Tel/Mob: {j['comp_phone']}" if j.get("comp_phone") else "",
+                        f"HR/Co. Contact: {j['comp_email']}" if j.get("comp_email") else "",
+                    ] if x
+                )
+                meta.append(f"<b>Verified UAE Office Contact:</b> <font color='#047857'>{_xml_clean(ch)}</font>")
+            meta.append(f"<b>Apply Link:</b> {_link_tag(j['apply_url'])}")
+            if j.get("url") and clean_url(j["url"]) != clean_url(j["apply_url"]):
+                meta.append(f"<b>Alternate Link:</b> {_link_tag(j['url'])}")
+            story.append(Paragraph("<br/>".join(meta), meta_st))
+            story.append(Paragraph(f"<b>Job Description:</b><br/>{_fmt_desc(j.get('description', ''))}", desc_st))
+            story.append(HRFlowable(width="100%", thickness=0.4, color=colors.HexColor("#E2E8F0"), spaceBefore=2, spaceAfter=4))
+
+    render_section(s1_title, sec1, "#1E3A8A")
+    render_section(s2_title, sec2, "#334155")
+
+    if hubs_rows:
+        story.append(PageBreak())
+        story.append(Paragraph(hubs_title, sec_st))
+        hrows = [[
+            Paragraph("Organization", th_st),
+            Paragraph("Focus", th_st),
+            Paragraph("UAE Address", th_st),
+            Paragraph("Phone / HR / Careers", th_st),
+        ]]
+        for name, focus, addr, ph, em in hubs_rows:
+            hrows.append([
+                Paragraph(f"<b>{_xml_clean(name)}</b>", cell_st),
+                Paragraph(_xml_clean(focus), cell_st),
+                Paragraph(_xml_clean(addr), cell_st),
+                Paragraph(_xml_clean(f"{ph} | {em}"), cell_st),
+            ])
+        htbl = Table(hrows, colWidths=[36 * mm, 36 * mm, 52 * mm, 64 * mm], repeatRows=1)
+        htbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F172A")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 2.2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2.2),
+        ]))
+        story.append(htbl)
+
+    doc.build(story)
+    return len(PdfReader(pdf_path).pages)
+
+
+# ---------------------------------------------------------------------------
+# Gmail SMTP Delivery
+# ---------------------------------------------------------------------------
+def send_pdf_email(
+    smtp_user: str,
+    smtp_pass: str,
+    to_email: str,
+    profile: dict,
+    pdf_path: str,
+    sec1: list[dict],
+    sec2: list[dict],
+    pages: int,
+    now_utc: datetime,
+):
+    total = len(sec1) + len(sec2)
+    gst_label = now_utc.astimezone(GST_TZ).strftime("%d %b %Y, %H:%M GST")
+    ist_label = now_utc.astimezone(IST_TZ).strftime("%H:%M IST")
+
+    msg = MIMEMultipart("mixed")
+    msg["From"] = f"UAE JobHub Hourly Alerts <{smtp_user}>"
+    msg["To"] = to_email
+    msg["Subject"] = f"[UAE Jobs Hourly] {profile.get('label', 'Job Alert')} — {total} New Jobs ({gst_label})"
+
+    top_lines = "".join(
+        f"<li><b>{html.escape(j['title'])}</b> — {html.escape(j['company'])} ({html.escape(j['location'])}) "
+        + (f"| 📞 {html.escape((j.get('phones') or [j.get('comp_phone', '')])[0])}" if (j.get("phones") or any(c.isdigit() for c in j.get("comp_phone", ""))) else "")
+        + f" — <a href='{html.escape(j['apply_url'])}'>Apply</a></li>"
+        for j in (sec1 + sec2)[:10]
+    )
+    body_html = f"""
+    <div style="font-family:Segoe UI,Arial,sans-serif;color:#0F172A;line-height:1.5;">
+      <h2 style="color:#1E3A8A;margin-bottom:4px;">{html.escape(profile.get('label', 'UAE Hourly Job Digest'))}</h2>
+      <p style="color:#475569;margin-top:0;">Generated: <b>{html.escape(gst_label)}</b> ({html.escape(ist_label)}) &nbsp;|&nbsp;
+      <b>{total}</b> brand-new unseen openings ({len(sec1)} Priority / {len(sec2)} Secondary) &nbsp;|&nbsp; Attached PDF: <b>{pages} pages</b></p>
+      <p>Your attached PDF includes complete job descriptions, verified apply links, extracted mobile/WhatsApp numbers, direct emails, LinkedIn recruiters, and UAE corporate contacts.</p>
+      <h4 style="margin-bottom:6px;color:#065F46;">Top Highlights in This Hour's PDF:</h4>
+      <ul>{top_lines}</ul>
+      <p style="font-size:12px;color:#64748B;">Automated 24/7 UAE JobHub Hourly Alert — Zero duplicates repeated from previous hours.</p>
+    </div>
+    """
+    msg.attach(MIMEText(body_html, "html", "utf-8"))
+
+    with open(pdf_path, "rb") as pf:
+        part = MIMEApplication(pf.read(), _subtype="pdf")
+        part.add_header("Content-Disposition", "attachment", filename=os.path.basename(pdf_path))
+        msg.attach(part)
+
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as server:
+        server.ehlo()
+        server.starttls(context=ssl.create_default_context())
+        server.ehlo()
+        server.login(smtp_user, smtp_pass)
+        server.sendmail(smtp_user, [to_email], msg.as_string())
+
+
+# ---------------------------------------------------------------------------
+# Profile Loader & Orchestrator
+# ---------------------------------------------------------------------------
+def load_profiles() -> list[dict]:
+    raw_env = os.environ.get("EMAIL_PROFILES_JSON", "").strip()
+    if raw_env:
+        data = json.loads(raw_env)
+        if not isinstance(data, list):
+            raise ValueError("EMAIL_PROFILES_JSON must be a JSON array of profile objects.")
+        return data
+
+    local_path = os.path.join(ROOT_DIR, "email_profiles.local.json")
+    if os.path.exists(local_path):
+        with open(local_path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return data
+    raise FileNotFoundError(
+        "Set EMAIL_PROFILES_JSON environment variable/secret or create email_profiles.local.json."
+    )
+
+
+def upsert_fresh_to_supabase(jobs: list[dict]):
+    by_hash = {}
+    for j in jobs:
+        if j.get("source") == "supabase":
+            continue
+        item = normalize_job(
+            title=j["title"],
+            company=j["company"],
+            location=j.get("location", "UAE"),
+            url=j["url"],
+            source=j.get("source", "career_page").split(",")[0].strip(),
+            description=j.get("description"),
+            posted_at=None,
+            apply_url=j["apply_url"],
+        )
+        jh = item["job_hash"]
+        if jh not in by_hash or len(item.get("description") or "") > len(by_hash[jh].get("description") or ""):
+            by_hash[jh] = item
+    normed = list(by_hash.values())
+    if normed:
+        try:
+            upserted = upsert_jobs(normed)
+            logger.info(f"Synced {upserted} fresh hourly jobs back into Supabase.")
+        except Exception as e:
+            logger.warning(f"Supabase backfill upsert warning (continuing): {e}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="UAE Hourly Role-Based PDF Scraper & Gmail Mailer")
+    parser.add_argument("--dry", action="store_true", help="Generate PDFs only without emailing or updating sent state")
+    parser.add_argument("--email", default="", help="Only process one matching recipient email")
+    parser.add_argument("--skip-live-scrape", action="store_true", help="Use only Supabase + ATS (fast local test)")
+    args = parser.parse_args()
+
+    now_utc = datetime.now(timezone.utc)
+    profiles = load_profiles()
+    if args.email:
+        profiles = [p for p in profiles if p.get("email", "").lower() == args.email.lower()]
+        if not profiles:
+            raise SystemExit(f"No profile found matching --email {args.email}")
+
+    supa_url = os.environ.get("SUPABASE_URL", "").strip()
+    supa_key = os.environ.get("SUPABASE_SERVICE_KEY", "").strip()
+    if not supa_url or not supa_key:
+        raise EnvironmentError("SUPABASE_URL and SUPABASE_SERVICE_KEY must be set.")
+    sb = create_client(supa_url, supa_key)
+
+    smtp_user = (os.environ.get("SMTP_USER") or os.environ.get("mail_id") or "").strip()
+    smtp_pass = (os.environ.get("SMTP_PASS") or os.environ.get("app_password") or "").replace(" ", "").strip()
+    if not args.dry and (not smtp_user or not smtp_pass):
+        raise EnvironmentError("SMTP_USER/mail_id and SMTP_PASS/app_password are required unless --dry is set.")
+
+    state = load_state(sb)
+    company_cache = state.setdefault("company_cache", {})
+
+    raw_pool = collect_from_supabase(sb) + collect_from_ats()
+    if not args.skip_live_scrape:
+        live_jobs = collect_from_linkedin_guest() + collect_from_jobspy(max_seconds=210)
+        if not args.dry:
+            upsert_fresh_to_supabase(live_jobs)
+        raw_pool.extend(live_jobs)
+
+    pool = merge_jobs(raw_pool)
+    logger.info(f"Merged deduplicated UAE candidate pool: {len(pool)} active jobs.")
+
+    out_dir = os.path.join(ROOT_DIR, "hourly_pdfs")
+    os.makedirs(out_dir, exist_ok=True)
+    online_budget = [25]  # cap DDG lookups per hourly run to keep latency fast & polite
+    sent_count = 0
+
+    for idx, prof in enumerate(profiles, 1):
+        email_addr = prof["email"].strip()
+        pstate = state["profiles"].setdefault(email_addr, {"sent_ids": {}, "sent_urls": {}, "sent_keys": {}})
+        is_first_run = not (pstate.get("sent_ids") or pstate.get("sent_urls") or pstate.get("sent_keys"))
+        cap = MAX_INITIAL_JOBS_PER_PROFILE if is_first_run else MAX_HOURLY_JOBS_PER_PROFILE
+
+        matched = []
+        for j in pool:
+            if is_already_sent(j, pstate):
+                continue
+            ok, tier, tag = matches_profile(j, prof)
+            if ok:
+                matched.append((j, tier, tag))
+
+        if not matched:
+            logger.info(f"[{idx}/{len(profiles)}] {email_addr} ({prof.get('label')}): 0 new unseen matching jobs -> skipped.")
+            continue
+
+        # Sort preliminary pool BEFORE live HTTP enrichment so we verify top candidates first
+        matched.sort(key=lambda item: score_job(item[0], item[1], prof), reverse=True)
+        verified_sec1, verified_sec2 = [], []
+        scan_limit = cap + 40 if prof.get("max_exp_years") is not None else cap + 15
+        for j, tier, tag in matched[:scan_limit]:
+            if len(verified_sec1) + len(verified_sec2) >= cap:
+                break
+            if not verify_and_enrich_job(j, company_cache, online_budget):
+                continue
+            # Re-check strict <5yr filter after fetching full LinkedIn description!
+            ok_after, final_tier, final_tag = matches_profile(j, prof)
+            if not ok_after:
+                continue
+            j_copy = dict(j)
+            j_copy["_tag"] = final_tag
+            if final_tier == 1:
+                verified_sec1.append(j_copy)
+            else:
+                verified_sec2.append(j_copy)
+
+        verified_sec1.sort(key=lambda j: score_job(j, 1, prof), reverse=True)
+        verified_sec2.sort(key=lambda j: score_job(j, 2, prof), reverse=True)
+        total_jobs = len(verified_sec1) + len(verified_sec2)
+        if total_jobs == 0:
+            logger.info(f"[{idx}/{len(profiles)}] {email_addr}: 0 live verified jobs after full-JD check -> skipped.")
+            continue
+
+        slug = re.sub(r"[^a-z0-9]+", "_", (prof.get("slug") or prof.get("label") or f"profile_{idx}").lower()).strip("_")
+        stamp_file = now_utc.astimezone(GST_TZ).strftime("%Y%m%d_%H%M_GST")
+        pdf_path = os.path.join(out_dir, f"UAE_{slug}_{stamp_file}.pdf")
+        pages = generate_profile_pdf(pdf_path, prof, verified_sec1, verified_sec2, now_utc)
+        logger.info(
+            f"[{idx}/{len(profiles)}] Built PDF for {email_addr}: {pdf_path} "
+            f"({total_jobs} jobs: Sec1={len(verified_sec1)}, Sec2={len(verified_sec2)} | {pages} pages)"
+        )
+
+        if args.dry:
+            continue
+
+        try:
+            send_pdf_email(smtp_user, smtp_pass, email_addr, prof, pdf_path, verified_sec1, verified_sec2, pages, now_utc)
+            mark_sent(verified_sec1 + verified_sec2, pstate, now_utc.isoformat())
+            sent_count += 1
+            logger.info(f"  -> Sent email successfully to {email_addr}")
+        except Exception as e:
+            logger.error(f"  -> FAILED sending email to {email_addr}: {type(e).__name__}: {e}")
+
+    if not args.dry and sent_count > 0:
+        save_state(sb, state)
+        logger.info(f"Updated Supabase Storage state ({STATE_BUCKET}/{STATE_BLOB}) after sending {sent_count} emails.")
+    elif args.dry:
+        logger.info("DRY RUN complete: 0 emails sent, 0 state mutated.")
+
+
+if __name__ == "__main__":
+    main()

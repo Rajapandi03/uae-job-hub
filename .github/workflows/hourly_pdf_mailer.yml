@@ -1,0 +1,57 @@
+name: Hourly Profile PDF Job Mailer
+
+on:
+  schedule:
+    # Runs 24/7 every 1 hour on the hour (UTC)
+    - cron: '0 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (generate PDFs without emailing or updating state)'
+        required: false
+        default: 'false'
+
+concurrency:
+  group: hourly-pdf-mailer
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  hourly-mailer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: scrapers/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r scrapers/requirements.txt
+
+      - name: Run hourly profile scraper and PDF mailer
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          EMAIL_PROFILES_JSON: ${{ secrets.EMAIL_PROFILES_JSON }}
+        working-directory: scrapers
+        run: |
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            python hourly_pdf_mailer.py --dry
+          else
+            python hourly_pdf_mailer.py
+          fi
+
+      - name: Report completion
+        if: always()
+        run: echo "Hourly PDF mailer finished at $(date -u +'%Y-%m-%d %H:%M:%S UTC')"
