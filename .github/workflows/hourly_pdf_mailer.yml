@@ -1,9 +1,12 @@
 name: Hourly Profile PDF Job Mailer
 
 on:
+  repository_dispatch:
+    # Piggybacks on the reliable :01 UTC hourly webhook that triggers Scrape UAE Jobs
+    types: [scrape_jobs, hourly_mail]
   schedule:
-    # Runs 24/7 every 1 hour on the hour in IST (:30 UTC / :00 IST / :30 GST)
-    - cron: '30 * * * *'
+    # Low-frequency fallback only (GitHub hourly crons often drop on free repos); primary trigger is :01 UTC repository_dispatch
+    - cron: '30 */6 * * *'
   workflow_dispatch:
     inputs:
       dry_run:

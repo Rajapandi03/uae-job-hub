@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.utils import formatdate, make_msgid
 from html import unescape as html_unescape
 from urllib.parse import parse_qs, unquote, urlparse
 from xml.sax.saxutils import escape
@@ -1392,30 +1393,52 @@ def send_pdf_email(
     total = len(sec1) + len(sec2)
     gst_label = now_utc.astimezone(GST_TZ).strftime("%d %b %Y, %H:%M GST")
     ist_label = now_utc.astimezone(IST_TZ).strftime("%H:%M IST")
+    label = profile.get("label", "UAE Job Digest")
 
     msg = MIMEMultipart("mixed")
-    msg["From"] = f"UAE JobHub Hourly Alerts <{smtp_user}>"
+    msg["From"] = f"Hini UAE JobHub <{smtp_user}>"
+    msg["Reply-To"] = smtp_user
     msg["To"] = to_email
-    msg["Subject"] = f"[UAE Jobs Hourly] {profile.get('label', 'Job Alert')} — {total} New Jobs ({gst_label})"
+    msg["Date"] = formatdate(localtime=False)
+    msg["Message-ID"] = make_msgid(domain="gmail.com")
+    msg["Subject"] = f"UAE JobHub Digest: {label} ({total} New Jobs - {gst_label})"
+
+    top_jobs = (sec1 + sec2)[:10]
+    plain_lines = [
+        f"{label}",
+        f"Generated: {gst_label} ({ist_label})",
+        f"New unseen openings: {total} ({len(sec1)} Priority / {len(sec2)} Secondary) | PDF: {pages} pages",
+        "",
+        "Top highlights in the attached PDF:",
+    ]
+    for idx, j in enumerate(top_jobs, 1):
+        ph = (j.get("phones") or [j.get("comp_phone", "")])[0] if (j.get("phones") or any(c.isdigit() for c in j.get("comp_phone", ""))) else ""
+        ph_part = f" | Tel: {ph}" if ph else ""
+        plain_lines.append(f"{idx}. {j['title']} - {j['company']} ({j['location']}){ph_part}\n   Apply: {j['apply_url']}")
+    plain_lines.append("\nAutomated UAE JobHub digest (only new unseen jobs since your last email).")
+    body_text = "\n".join(plain_lines)
 
     top_lines = "".join(
-        f"<li><b>{html.escape(j['title'])}</b> — {html.escape(j['company'])} ({html.escape(j['location'])}) "
-        + (f"| 📞 {html.escape((j.get('phones') or [j.get('comp_phone', '')])[0])}" if (j.get("phones") or any(c.isdigit() for c in j.get("comp_phone", ""))) else "")
-        + f" — <a href='{html.escape(j['apply_url'])}'>Apply</a></li>"
-        for j in (sec1 + sec2)[:10]
+        f"<li><b>{html.escape(j['title'])}</b> &mdash; {html.escape(j['company'])} ({html.escape(j['location'])}) "
+        + (f"| Tel: {html.escape((j.get('phones') or [j.get('comp_phone', '')])[0])}" if (j.get("phones") or any(c.isdigit() for c in j.get("comp_phone", ""))) else "")
+        + f" &mdash; <a href='{html.escape(j['apply_url'])}'>Apply</a></li>"
+        for j in top_jobs
     )
     body_html = f"""
     <div style="font-family:Segoe UI,Arial,sans-serif;color:#0F172A;line-height:1.5;">
-      <h2 style="color:#1E3A8A;margin-bottom:4px;">{html.escape(profile.get('label', 'UAE Hourly Job Digest'))}</h2>
+      <h2 style="color:#1E3A8A;margin-bottom:4px;">{html.escape(label)}</h2>
       <p style="color:#475569;margin-top:0;">Generated: <b>{html.escape(gst_label)}</b> ({html.escape(ist_label)}) &nbsp;|&nbsp;
       <b>{total}</b> brand-new unseen openings ({len(sec1)} Priority / {len(sec2)} Secondary) &nbsp;|&nbsp; Attached PDF: <b>{pages} pages</b></p>
-      <p>Your attached PDF includes complete job descriptions, verified apply links, extracted mobile/WhatsApp numbers, direct emails, LinkedIn recruiters, and UAE corporate contacts.</p>
-      <h4 style="margin-bottom:6px;color:#065F46;">Top Highlights in This Hour's PDF:</h4>
+      <p>Your attached PDF includes full job descriptions, verified apply links, extracted mobile/WhatsApp numbers, direct emails, LinkedIn recruiters, and UAE corporate contacts.</p>
+      <h4 style="margin-bottom:6px;color:#065F46;">Top Highlights in This PDF:</h4>
       <ul>{top_lines}</ul>
-      <p style="font-size:12px;color:#64748B;">Automated 24/7 UAE JobHub Hourly Alert — Zero duplicates repeated from previous hours.</p>
+      <p style="font-size:12px;color:#64748B;">Automated UAE JobHub update &mdash; only newly matched jobs since your last digest.</p>
     </div>
     """
-    msg.attach(MIMEText(body_html, "html", "utf-8"))
+    alt = MIMEMultipart("alternative")
+    alt.attach(MIMEText(body_text, "plain", "utf-8"))
+    alt.attach(MIMEText(body_html, "html", "utf-8"))
+    msg.attach(alt)
 
     with open(pdf_path, "rb") as pf:
         part = MIMEApplication(pf.read(), _subtype="pdf")
@@ -1427,7 +1450,9 @@ def send_pdf_email(
         server.starttls(context=ssl.create_default_context())
         server.ehlo()
         server.login(smtp_user, smtp_pass)
-        server.sendmail(smtp_user, [to_email], msg.as_string())
+        refused = server.sendmail(smtp_user, [to_email], msg.as_string())
+        if refused:
+            raise smtplib.SMTPRecipientsRefused(refused)
 
 
 # ---------------------------------------------------------------------------
