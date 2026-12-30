@@ -260,6 +260,29 @@ PAT_CIVIL_QC_NOISE = re.compile(
     re.I,
 )
 
+PAT_DM_TITLE = re.compile(
+    r"(\bdigital\s*marketing\b|\bperformance\s*marketing\b|\bgrowth\s*marketing\b|"
+    r"\bpaid\s*(?:media|social|search|ads)\b|\bmedia\s*buyer\b|\bppc\b|\bsem\b|\bseo\b|"
+    r"\bsearch\s*engine\s*(?:marketing|optimization|optimisation)\b|\bgoogle\s*ads\b|\bmeta\s*ads\b|"
+    r"\bsocial\s*media\s*(?:specialist|executive|coordinator|strategist|manager|marketing)\b|"
+    r"\bmarketing\s*automation\b|\bemail\s*marketing\b|\baffiliate\s*marketing\b|"
+    r"\be[\-\s]?commerce\s*marketing\b|\bonline\s*marketing\b|\bcontent\s*(?:and|&)\s*digital\s*marketing\b)",
+    re.I,
+)
+PAT_DM_TIER1 = re.compile(
+    r"\b(digital\s*marketing|performance\s*marketing|growth\s*marketing|"
+    r"paid\s*(?:media|social|search|ads)|media\s*buyer|ppc|sem\b|seo\b|"
+    r"google\s*ads|meta\s*ads|marketing\s*automation)\b",
+    re.I,
+)
+PAT_DM_NOISE = re.compile(
+    r"\b(intern|internship|working\s*student|telecaller|telesales|telemarketing|cold\s*calling|"
+    r"door[\s\-]*to[\s\-]*door|field\s*sales|real\s*estate\s*(?:agent|broker)|property\s*consultant|"
+    r"promoter|merchandiser|driver|cashier|waiter|receptionist|secretary|nurse|doctor|teacher|"
+    r"accountant|civil|mechanical|uae\s*national|emirati|video\s*editor\s*only|graphic\s*designer\s*only)\b",
+    re.I,
+)
+
 PAT_COMPANY_AGE = re.compile(
     r"\b(?:company|firm|organization|we\s+have|established|founded|heritage|legacy|"
     r"for\s+over|more\s+than)\s+(?:over\s+)?\d+\s*\+?\s*(?:years?|yrs?)\b",
@@ -422,6 +445,7 @@ def _is_candidate_title(title: str) -> bool:
         or PAT_BA_CORE.search(title)
         or PAT_BA_ADJ.search(title)
         or PAT_CIVIL_QC_TITLE.search(title)
+        or PAT_DM_TITLE.search(title)
     )
 
 
@@ -638,6 +662,11 @@ def collect_from_linkedin_guest() -> list[dict]:
         "Joinery QC Inspector",
         "Material Inspector",
         "QA QC Document Controller",
+        "Digital Marketing Specialist",
+        "Performance Marketing Specialist",
+        "SEO Specialist",
+        "Social Media Specialist",
+        "Digital Marketing Executive",
     ]
     seen = {}
     for kw in keywords:
@@ -706,7 +735,7 @@ def collect_from_linkedin_guest() -> list[dict]:
     return list(seen.values())
 
 
-def collect_from_jobspy(max_seconds: int = 260) -> list[dict]:
+def collect_from_jobspy(max_seconds: int = 300) -> list[dict]:
     queries = [
         ("indeed", "United Arab Emirates", "AI engineer"),
         ("indeed", "United Arab Emirates", "machine learning"),
@@ -726,6 +755,10 @@ def collect_from_jobspy(max_seconds: int = 260) -> list[dict]:
         ("indeed", "United Arab Emirates", "quality controller civil"),
         ("indeed", "United Arab Emirates", "joinery QC"),
         ("indeed", "United Arab Emirates", "QA QC document controller"),
+        ("indeed", "United Arab Emirates", "digital marketing specialist"),
+        ("indeed", "United Arab Emirates", "performance marketing"),
+        ("indeed", "United Arab Emirates", "SEO specialist"),
+        ("indeed", "United Arab Emirates", "social media marketing"),
         ("bayt", "UAE", "AI engineer"),
         ("bayt", "UAE", "data scientist"),
         ("bayt", "UAE", "full stack developer"),
@@ -736,6 +769,8 @@ def collect_from_jobspy(max_seconds: int = 260) -> list[dict]:
         ("bayt", "UAE", "QA QC civil"),
         ("bayt", "UAE", "fit out quality"),
         ("bayt", "UAE", "document controller"),
+        ("bayt", "UAE", "digital marketing specialist"),
+        ("bayt", "UAE", "SEO specialist"),
     ]
     out = []
     t0 = time.time()
@@ -961,6 +996,15 @@ def matches_profile(job: dict, profile: dict) -> tuple[bool, int, str]:
         tag = "Civil / Fit-Out / Joinery / Material QC" if tier == 1 else "MEP / E&I / Construction QA-QC"
         return True, tier, tag
 
+    if track == "digital_marketing":
+        if PAT_DM_NOISE.search(blob_tc) or PAT_UAEN.search(title) or PAT_UAEN.search(desc[:900]):
+            return False, 0, ""
+        if not PAT_DM_TITLE.search(title):
+            return False, 0, ""
+        tier = 1 if PAT_DM_TIER1.search(title) else 2
+        tag = "Digital / Performance / SEO / Paid Media" if tier == 1 else "Social Media / Content / E-Commerce Marketing"
+        return True, tier, tag
+
     if track == "custom":
         inc_pat = profile.get("include_pattern") or ""
         exc_pat = profile.get("exclude_pattern") or ""
@@ -1106,6 +1150,10 @@ def score_job(job: dict, tier: int, profile: dict) -> tuple:
         s += 200
     if profile.get("track") == "civil_fitout_qc" and PAT_CIVIL_QC_TIER1.search(f"{job.get('title', '')} {job.get('company', '')} {job.get('description', '')[:800]}"):
         s += 200
+    if profile.get("track") == "digital_marketing" and PAT_DM_TIER1.search(job.get("title", "")):
+        s += 200
+        if "digital marketing specialist" in job.get("title", "").lower():
+            s += 100
     if job.get("phones") or job.get("whatsapp"):
         s += 95
     if job.get("emails"):
@@ -1155,9 +1203,10 @@ def prune_state(state: dict) -> dict:
     return state
 
 
-def save_state(sb, state: dict):
+def save_state(sb, state: dict, update_batch_stamp: bool = True):
     state = prune_state(state)
-    state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
+    if update_batch_stamp:
+        state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
     payload = json.dumps(state, ensure_ascii=False).encode("utf-8")
     sb.storage.from_(STATE_BUCKET).upload(
         STATE_BLOB,
@@ -1359,6 +1408,11 @@ def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: l
         s2_title = f"Section 2: MEP, E&I & Construction Site QA-QC / Document Controller ({len(sec2)})"
         hubs_title = "Top UAE Fit-Out, Joinery & Civil Contracting HR Directory"
         hubs_rows = FITOUT_CIVIL_HUBS_DIRECTORY
+    elif profile.get("track") == "digital_marketing":
+        s1_title = f"Section 1 (Priority): Digital Marketing Specialist, Performance Marketing, SEO/SEM & Paid Ads ({len(sec1)})"
+        s2_title = f"Section 2: Social Media, Content, Email & E-Commerce Marketing ({len(sec2)})"
+        hubs_title = ""
+        hubs_rows = []
     elif profile.get("track") == "custom":
         s1_title = f"Section 1 (Priority): {profile.get('label', 'Target Roles')} ({len(sec1)})"
         s2_title = f"Section 2: Additional Matching Roles ({len(sec2)})"
@@ -1774,7 +1828,7 @@ def main():
 
     raw_pool = collect_from_supabase(sb) + collect_from_ats()
     if not args.skip_live_scrape:
-        live_jobs = collect_from_linkedin_guest() + collect_from_jobspy(max_seconds=260)
+        live_jobs = collect_from_linkedin_guest() + collect_from_jobspy(max_seconds=300)
         if not args.dry:
             upsert_fresh_to_supabase(live_jobs)
         raw_pool.extend(live_jobs)
@@ -1853,7 +1907,7 @@ def main():
             logger.error(f"  -> FAILED sending email to {email_addr}: {type(e).__name__}: {e}")
 
     if not args.dry and sent_count > 0:
-        save_state(sb, state)
+        save_state(sb, state, update_batch_stamp=not bool(args.email))
         logger.info(f"Updated Supabase Storage state ({STATE_BUCKET}/{STATE_BLOB}) after sending {sent_count} emails.")
     elif args.dry:
         logger.info("DRY RUN complete: 0 emails sent, 0 state mutated.")
