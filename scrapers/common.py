@@ -303,6 +303,7 @@ NON_IT_HIGH_DEMAND_KEYWORDS_REGEX = re.compile(
     r'sales executive|sales manager|sales representative|sales coordinator|telesales|business development|'
     r'account executive|key account|relationship manager|real estate|property consultant|leasing consultant|retail sales|store manager|merchandiser|'
     r'hr manager|hr executive|hr generalist|human resources|recruiter|talent acquisition|payroll|'
+    r'data entry|data entry operator|data entry clerk|data operator|data clerk|data processing|data coordinator|back office|admin assistant|administrative assistant|admin executive|administrative officer|administrative coordinator|office assistant|office coordinator|office secretary|file clerk|medical records|records clerk|records specialist|records officer|billing clerk|invoicing clerk|mis executive|typist|order processing|'
     r'document controller|public relations officer|pro officer|office manager|executive assistant|personal assistant|admin coordinator|administrator|receptionist|'
     r'customer service|customer care|call center|client relations|'
     r'marketing manager|marketing executive|digital marketing|seo|social media|brand manager|media buyer|performance marketing|content writer|copywriter|graphic designer|event coordinator|'

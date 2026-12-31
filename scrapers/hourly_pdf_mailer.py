@@ -283,6 +283,43 @@ PAT_DM_NOISE = re.compile(
     re.I,
 )
 
+PAT_DE_TITLE = re.compile(
+    r"(\bdata\s*entry\b|\bdata\s*processing\b|\bdata\s*(?:operator|clerk|typist|capturer|capture|input)\b|"
+    r"\bmaster\s*data\s*(?:clerk|specialist|coordinator|executive|operator|assistant)\b|"
+    r"\bcrm\s*data\s*(?:entry|specialist|operator|coordinator|executive)\b|"
+    r"\bback[\s\-]*office\b|\bmis\s*executive\b|\btyping\s*clerk\b|\btypist\b|"
+    r"\bfile\s*clerk\b|\bmedical\s*records\b|\badministrative\s*records\b|"
+    r"\b(?:records|filing|archives?|billing|invoicing|order\s*processing)\s*(?:clerk|coordinator|executive|assistant|specialist|officer)\b|"
+    r"\bdocument(?:ation)?\s*(?:controller|coordinator|executive|assistant|specialist|clerk|officer)\b|"
+    r"\b(?:admin|administrative|office)\s*(?:assistant|executive|coordinator|officer|clerk|administrator|secretary)\b|"
+    r"\badministrator\b)",
+    re.I,
+)
+PAT_DE_TIER1 = re.compile(
+    r"(\bdata\s*entry\b|\bdata\s*processing\b|\bdata\s*(?:operator|clerk|typist|capturer|capture|input)\b|"
+    r"\bmaster\s*data\b|\bcrm\s*data\b|\bback[\s\-]*office\b|\bmis\s*executive\b|\btyping\s*clerk\b|\btypist\b|"
+    r"\bfile\s*clerk\b|\bmedical\s*records\b|\badministrative\s*records\b|"
+    r"\b(?:records|filing|archives?|billing|invoicing|order\s*processing)\s*(?:clerk|coordinator|executive|assistant|specialist|officer)\b)",
+    re.I,
+)
+PAT_DE_NOISE = re.compile(
+    r"\b(intern|internship|working\s*student|front\s*(?:office|desk)|"
+    r"barista|chef|cook|kitchen|waiter|waitress|steward|housekeeping|"
+    r"cleaner|maid|nanny|hair|salon|spa|beauty|therapist|stylist|nurse|doctor|pharmacist|dentist|"
+    r"physiotherapist|veterinarian|driver|delivery|rider|security\s*guard|watchman|"
+    r"telesales|telemarketing|cold\s*calling|real\s*estate\s*(?:agent|broker)|property\s*consultant|"
+    r"leasing\s*(?:agent|consultant)|promoter|merchandiser|cashier|sales\s*(?:executive|representative|manager)|"
+    r"business\s*development|recruiter|talent\s*acquisition|accountant|chartered\s*accountant|auditor|"
+    r"software|developer|programmer|full[\s\-]*stack|devops|cloud|cybersecurity|"
+    r"system\s*admin(?:istrator)?|network\s*admin(?:istrator)?|database\s*admin(?:istrator)?|"
+    r"it\s*admin(?:istrator)?|linux|windows\s*server|salesforce|sap\b|oracle|azure|aws\b|"
+    r"data\s*(?:scientist|engineer|architect)|data\s*center|machine\s*learning|"
+    r"qa[\s/\-]*qc|fit[\s\-]*out|fitout|aconex|construction|site\s*based|"
+    r"civil|mechanical|electrical|mep|structural|architect|cad|bim|revit|"
+    r"uae\s*national|emirati)\b",
+    re.I,
+)
+
 PAT_COMPANY_AGE = re.compile(
     r"\b(?:company|firm|organization|we\s+have|established|founded|heritage|legacy|"
     r"for\s+over|more\s+than)\s+(?:over\s+)?\d+\s*\+?\s*(?:years?|yrs?)\b",
@@ -446,6 +483,7 @@ def _is_candidate_title(title: str) -> bool:
         or PAT_BA_ADJ.search(title)
         or PAT_CIVIL_QC_TITLE.search(title)
         or PAT_DM_TITLE.search(title)
+        or PAT_DE_TITLE.search(title)
     )
 
 
@@ -667,6 +705,13 @@ def collect_from_linkedin_guest() -> list[dict]:
         "SEO Specialist",
         "Social Media Specialist",
         "Digital Marketing Executive",
+        "Data Entry Operator",
+        "Data Entry Clerk",
+        "Back Office Executive",
+        "Data Processing",
+        "Administrative Assistant",
+        "Office Assistant",
+        "Document Controller",
     ]
     seen = {}
     for kw in keywords:
@@ -735,7 +780,7 @@ def collect_from_linkedin_guest() -> list[dict]:
     return list(seen.values())
 
 
-def collect_from_jobspy(max_seconds: int = 300) -> list[dict]:
+def collect_from_jobspy(max_seconds: int = 340) -> list[dict]:
     queries = [
         ("indeed", "United Arab Emirates", "AI engineer"),
         ("indeed", "United Arab Emirates", "machine learning"),
@@ -759,6 +804,10 @@ def collect_from_jobspy(max_seconds: int = 300) -> list[dict]:
         ("indeed", "United Arab Emirates", "performance marketing"),
         ("indeed", "United Arab Emirates", "SEO specialist"),
         ("indeed", "United Arab Emirates", "social media marketing"),
+        ("indeed", "United Arab Emirates", "data entry"),
+        ("indeed", "United Arab Emirates", "back office executive"),
+        ("indeed", "United Arab Emirates", "administrative assistant"),
+        ("indeed", "United Arab Emirates", "document controller"),
         ("bayt", "UAE", "AI engineer"),
         ("bayt", "UAE", "data scientist"),
         ("bayt", "UAE", "full stack developer"),
@@ -771,6 +820,9 @@ def collect_from_jobspy(max_seconds: int = 300) -> list[dict]:
         ("bayt", "UAE", "document controller"),
         ("bayt", "UAE", "digital marketing specialist"),
         ("bayt", "UAE", "SEO specialist"),
+        ("bayt", "UAE", "data entry"),
+        ("bayt", "UAE", "back office"),
+        ("bayt", "UAE", "admin assistant"),
     ]
     out = []
     t0 = time.time()
@@ -1005,6 +1057,20 @@ def matches_profile(job: dict, profile: dict) -> tuple[bool, int, str]:
         tag = "Digital / Performance / SEO / Paid Media" if tier == 1 else "Social Media / Content / E-Commerce Marketing"
         return True, tier, tag
 
+    if track == "data_entry":
+        if (
+            PAT_DE_NOISE.search(blob_tc)
+            or PAT_UAEN.search(title)
+            or PAT_UAEN.search(desc[:900])
+            or re.search(r"\b(aconex|submittal|rfi\b|fit[\s\-]*out|fitout|construction\s*document)\b", desc[:600], re.I)
+        ):
+            return False, 0, ""
+        if not PAT_DE_TITLE.search(title):
+            return False, 0, ""
+        tier = 1 if PAT_DE_TIER1.search(title) else 2
+        tag = "Data Entry / Back Office / Data Processing" if tier == 1 else "Admin Operations / Document Control / Office Support"
+        return True, tier, tag
+
     if track == "custom":
         inc_pat = profile.get("include_pattern") or ""
         exc_pat = profile.get("exclude_pattern") or ""
@@ -1154,6 +1220,11 @@ def score_job(job: dict, tier: int, profile: dict) -> tuple:
         s += 200
         if "digital marketing specialist" in job.get("title", "").lower():
             s += 100
+    if profile.get("track") == "data_entry" and PAT_DE_TIER1.search(job.get("title", "")):
+        s += 200
+        t_low = job.get("title", "").lower()
+        if "data entry" in t_low or "back office" in t_low:
+            s += 150
     if job.get("phones") or job.get("whatsapp"):
         s += 95
     if job.get("emails"):
@@ -1411,6 +1482,11 @@ def generate_profile_pdf(pdf_path: str, profile: dict, sec1: list[dict], sec2: l
     elif profile.get("track") == "digital_marketing":
         s1_title = f"Section 1 (Priority): Digital Marketing Specialist, Performance Marketing, SEO/SEM & Paid Ads ({len(sec1)})"
         s2_title = f"Section 2: Social Media, Content, Email & E-Commerce Marketing ({len(sec2)})"
+        hubs_title = ""
+        hubs_rows = []
+    elif profile.get("track") == "data_entry":
+        s1_title = f"Section 1 (Priority): Data Entry, Back Office, Data Processing & MIS Roles ({len(sec1)})"
+        s2_title = f"Section 2: Document Control, Admin Support & Office Operations Roles ({len(sec2)})"
         hubs_title = ""
         hubs_rows = []
     elif profile.get("track") == "custom":
@@ -1828,7 +1904,7 @@ def main():
 
     raw_pool = collect_from_supabase(sb) + collect_from_ats()
     if not args.skip_live_scrape:
-        live_jobs = collect_from_linkedin_guest() + collect_from_jobspy(max_seconds=300)
+        live_jobs = collect_from_linkedin_guest() + collect_from_jobspy(max_seconds=340)
         if not args.dry:
             upsert_fresh_to_supabase(live_jobs)
         raw_pool.extend(live_jobs)
